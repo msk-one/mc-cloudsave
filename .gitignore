@@ -1,0 +1,4 @@
+dist/
+target/
+.vscode/settings.json
+src/main/resources/credentials.json
