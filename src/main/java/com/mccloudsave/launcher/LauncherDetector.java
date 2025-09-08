@@ -45,6 +45,12 @@ public class LauncherDetector {
             installations.add(prism);
         }
         
+        // Detect Technic Launcher
+        LauncherInstallation technic = detectTechnicLauncher();
+        if (technic != null) {
+            installations.add(technic);
+        }
+        
         logger.info("Detected {} launcher installations", installations.size());
         return installations;
     }
@@ -64,6 +70,9 @@ public class LauncherDetector {
         
         // Detect Prism Launcher instances
         installations.addAll(detectPrismInstances());
+        
+        // Detect Technic Launcher instances
+        installations.addAll(detectTechnicInstances());
         
         logger.info("Detected {} modpack/instance installations", installations.size());
         return installations;
@@ -132,7 +141,12 @@ public class LauncherDetector {
                     curseforgeDir = Paths.get(System.getProperty("user.home"), "curseforge", "minecraft");
                 }
             } else if (os.contains("mac")) {
-                curseforgeDir = Paths.get(System.getProperty("user.home"), "Library", "Application Support", "curseforge", "minecraft");
+                // Try Documents/curseforge/minecraft first (newer CurseForge installations)
+                curseforgeDir = Paths.get(System.getProperty("user.home"), "Documents", "curseforge", "minecraft");
+                if (!Files.exists(curseforgeDir)) {
+                    // Fallback to Library/Application Support (older installations)
+                    curseforgeDir = Paths.get(System.getProperty("user.home"), "Library", "Application Support", "curseforge", "minecraft");
+                }
             } else {
                 // Linux
                 curseforgeDir = Paths.get(System.getProperty("user.home"), ".local", "share", "curseforge", "minecraft");
@@ -142,6 +156,8 @@ public class LauncherDetector {
                 logger.debug("CurseForge directory not found: {}", curseforgeDir);
                 return null;
             }
+            
+            logger.info("Found CurseForge directory: {}", curseforgeDir);
             
             Path instancesDir = curseforgeDir.resolve("Instances");
             Path savesDir = curseforgeDir.resolve("saves"); // Default saves location
@@ -189,6 +205,45 @@ public class LauncherDetector {
             
         } catch (Exception e) {
             logger.error("Error detecting Prism Launcher", e);
+            return null;
+        }
+    }
+
+    /**
+     * Detects Technic Launcher installation
+     */
+    private LauncherInstallation detectTechnicLauncher() {
+        try {
+            String os = System.getProperty("os.name").toLowerCase();
+            Path technicDir;
+            
+            if (os.contains("win")) {
+                technicDir = Paths.get(System.getProperty("user.home"), "AppData", "Roaming", ".technic");
+            } else if (os.contains("mac")) {
+                technicDir = Paths.get(System.getProperty("user.home"), "Library", "Application Support", "technic");
+            } else {
+                // Linux
+                technicDir = Paths.get(System.getProperty("user.home"), ".technic");
+            }
+            
+            if (!Files.exists(technicDir)) {
+                logger.debug("Technic Launcher directory not found: {}", technicDir);
+                return null;
+            }
+            
+            logger.info("Found Technic directory: {}", technicDir);
+            
+            Path modpacksDir = technicDir.resolve("modpacks");
+            Path installedPacksFile = technicDir.resolve("installedPacks");
+            
+            boolean isValid = Files.exists(modpacksDir) && Files.isDirectory(modpacksDir) && 
+                            Files.exists(installedPacksFile);
+            
+            logger.info("Detected Technic Launcher: {}", technicDir);
+            return new LauncherInstallation(LauncherType.TECHNIC, technicDir, modpacksDir, "Technic", isValid);
+            
+        } catch (Exception e) {
+            logger.error("Error detecting Technic Launcher", e);
             return null;
         }
     }
@@ -298,14 +353,22 @@ public class LauncherDetector {
                     curseforgeDir = Paths.get(System.getProperty("user.home"), "curseforge", "minecraft");
                 }
             } else if (os.contains("mac")) {
-                curseforgeDir = Paths.get(System.getProperty("user.home"), "Library", "Application Support", "curseforge", "minecraft");
+                // Try Documents/curseforge/minecraft first (newer CurseForge installations)
+                curseforgeDir = Paths.get(System.getProperty("user.home"), "Documents", "curseforge", "minecraft");
+                if (!Files.exists(curseforgeDir)) {
+                    // Fallback to Library/Application Support (older installations)
+                    curseforgeDir = Paths.get(System.getProperty("user.home"), "Library", "Application Support", "curseforge", "minecraft");
+                }
             } else {
                 curseforgeDir = Paths.get(System.getProperty("user.home"), ".local", "share", "curseforge", "minecraft");
             }
             
             if (!Files.exists(curseforgeDir)) {
+                logger.debug("CurseForge directory not found for instances: {}", curseforgeDir);
                 return installations;
             }
+            
+            logger.info("Found CurseForge directory for instances: {}", curseforgeDir);
             
             Path instancesDir = curseforgeDir.resolve("Instances");
             if (!Files.exists(instancesDir) || !Files.isDirectory(instancesDir)) {
@@ -501,6 +564,104 @@ public class LauncherDetector {
             
         } catch (Exception e) {
             logger.error("Error detecting Prism instances", e);
+        }
+        
+        return installations;
+    }
+
+    /**
+     * Detects Technic Launcher instances
+     */
+    private List<ModpackInstallation> detectTechnicInstances() {
+        List<ModpackInstallation> installations = new ArrayList<>();
+        
+        try {
+            String os = System.getProperty("os.name").toLowerCase();
+            Path technicDir;
+            
+            if (os.contains("win")) {
+                technicDir = Paths.get(System.getProperty("user.home"), "AppData", "Roaming", ".technic");
+            } else if (os.contains("mac")) {
+                technicDir = Paths.get(System.getProperty("user.home"), "Library", "Application Support", "technic");
+            } else {
+                technicDir = Paths.get(System.getProperty("user.home"), ".technic");
+            }
+            
+            if (!Files.exists(technicDir)) {
+                return installations;
+            }
+            
+            Path modpacksDir = technicDir.resolve("modpacks");
+            Path installedPacksFile = technicDir.resolve("installedPacks");
+            
+            if (!Files.exists(modpacksDir) || !Files.isDirectory(modpacksDir) || !Files.exists(installedPacksFile)) {
+                return installations;
+            }
+            
+            // Parse installed packs JSON file
+            try {
+                JsonNode installedPacks = objectMapper.readTree(installedPacksFile.toFile());
+                JsonNode packsNode = installedPacks.get("installedPacks");
+                
+                if (packsNode != null && packsNode.isObject()) {
+                    packsNode.fieldNames().forEachRemaining(packName -> {
+                        try {
+                            logger.debug("Processing Technic modpack: {}", packName);
+                            
+                            Path modpackPath = modpacksDir.resolve(packName);
+                            Path savesDir = modpackPath.resolve("saves");
+                            
+                            logger.debug("Technic modpack {} - path: {} (exists: {}), saves: {} (exists: {})", 
+                                       packName, modpackPath, Files.exists(modpackPath),
+                                       savesDir, Files.exists(savesDir));
+                            
+                            if (Files.exists(modpackPath) && Files.isDirectory(modpackPath)) {
+                                // Get modpack info
+                                JsonNode packInfo = packsNode.get(packName);
+                                String displayName = packName;
+                                String build = "Unknown";
+                                
+                                if (packInfo != null) {
+                                    if (packInfo.has("name")) {
+                                        displayName = packInfo.get("name").asText();
+                                    }
+                                    if (packInfo.has("build")) {
+                                        build = packInfo.get("build").asText();
+                                    }
+                                }
+                                
+                                // Create saves directory if it doesn't exist
+                                if (!Files.exists(savesDir)) {
+                                    Files.createDirectories(savesDir);
+                                    logger.debug("Created saves directory for Technic modpack: {}", packName);
+                                }
+                                
+                                ModpackInstallation installation = new ModpackInstallation(
+                                    "technic-" + packName,
+                                    displayName,
+                                    LauncherType.TECHNIC,
+                                    modpackPath,
+                                    savesDir,
+                                    "Unknown", // Minecraft version would need to be parsed from modpack files
+                                    packName,
+                                    build,
+                                    false,
+                                    true
+                                );
+                                installations.add(installation);
+                                logger.info("Added Technic installation: {}", installation.getDisplayName());
+                            }
+                        } catch (Exception e) {
+                            logger.error("Error processing Technic modpack: {}", packName, e);
+                        }
+                    });
+                }
+            } catch (IOException e) {
+                logger.error("Error reading Technic installedPacks file", e);
+            }
+            
+        } catch (Exception e) {
+            logger.error("Error detecting Technic instances", e);
         }
         
         return installations;

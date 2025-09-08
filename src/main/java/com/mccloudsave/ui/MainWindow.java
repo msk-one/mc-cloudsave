@@ -78,11 +78,11 @@ public class MainWindow extends JFrame {
     private void initializeComponents() {
         setTitle("Minecraft Cloud Save");
         setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
-        setSize(800, 600);
+        setSize(900, 700);
         setLocationRelativeTo(null);
         
         // Set minimum size for better usability
-        setMinimumSize(new Dimension(640, 480));
+        setMinimumSize(new Dimension(720, 560));
         
         // Try to set an application icon (optional)
         try {
@@ -109,25 +109,53 @@ public class MainWindow extends JFrame {
         JPanel panel = new JPanel(new BorderLayout());
         
         // Top panel with launcher and modpack selection
-        JPanel topPanel = new JPanel(new FlowLayout(FlowLayout.LEFT));
-        topPanel.add(new JLabel("Launcher:"));
+        JPanel topPanel = new JPanel(new BorderLayout());
+        
+        // Left side - controls using GridBagLayout for better control
+        JPanel controlsPanel = new JPanel(new GridBagLayout());
+        GridBagConstraints gbc = new GridBagConstraints();
+        gbc.insets = new Insets(2, 2, 2, 2);
+        gbc.anchor = GridBagConstraints.WEST;
+        
+        // Launcher label and combo box
+        gbc.gridx = 0; gbc.gridy = 0;
+        controlsPanel.add(new JLabel("Launcher:"), gbc);
         
         launcherComboModel = new DefaultComboBoxModel<>();
         launcherComboBox = new JComboBox<>(launcherComboModel);
         launcherComboBox.addActionListener(e -> loadModpacksForSelectedLauncher());
-        topPanel.add(launcherComboBox);
+        gbc.gridx = 1; gbc.gridy = 0;
+        controlsPanel.add(launcherComboBox, gbc);
         
-        topPanel.add(new JLabel("Instance/Modpack:"));
+        // Modpack label and combo box
+        gbc.gridx = 0; gbc.gridy = 1;
+        controlsPanel.add(new JLabel("Instance/Modpack:"), gbc);
         
         modpackComboModel = new DefaultComboBoxModel<>();
         modpackComboBox = new JComboBox<>(modpackComboModel);
         modpackComboBox.setPreferredSize(new Dimension(300, 25));
+        modpackComboBox.setVisible(true);
+        modpackComboBox.setEnabled(true);
         modpackComboBox.addActionListener(e -> loadWorldsForSelectedModpack());
-        topPanel.add(modpackComboBox);
         
+        
+        gbc.gridx = 1; gbc.gridy = 1;
+        controlsPanel.add(modpackComboBox, gbc);
+        
+        // Force the controls panel to be visible and properly laid out
+        controlsPanel.setVisible(true);
+        controlsPanel.revalidate();
+        controlsPanel.repaint();
+        
+        // Right side - refresh button
         JButton refreshButton = new JButton("Refresh");
-        refreshButton.addActionListener(e -> refreshLaunchers());
-        topPanel.add(refreshButton);
+        refreshButton.addActionListener(e -> {
+            logger.info("Refresh button clicked!");
+            refreshLaunchers();
+        });
+        
+        topPanel.add(controlsPanel, BorderLayout.CENTER);
+        topPanel.add(refreshButton, BorderLayout.EAST);
         
         panel.add(topPanel, BorderLayout.NORTH);
         
@@ -153,11 +181,11 @@ public class MainWindow extends JFrame {
         
         JScrollPane worldsScrollPane = new JScrollPane(localWorldsList);
         worldsScrollPane.setBorder(BorderFactory.createTitledBorder("Worlds"));
-        worldsScrollPane.setMinimumSize(new Dimension(300, 200));
+        worldsScrollPane.setMinimumSize(new Dimension(350, 250));
         
         // Right side - local world info panel
         localWorldInfoPanel = new WorldInfoPanel();
-        localWorldInfoPanel.setMinimumSize(new Dimension(300, 200));
+        localWorldInfoPanel.setMinimumSize(new Dimension(350, 250));
         localWorldInfoPanel.setMaximumSize(new Dimension(400, Integer.MAX_VALUE)); // Max 30% of typical 1200px window
         
         splitPane.setLeftComponent(worldsScrollPane);
@@ -326,7 +354,17 @@ public class MainWindow extends JFrame {
     }
 
     private void refreshLaunchers() {
+        logger.info("Refreshing launchers and modpacks...");
         loadLaunchers();
+        
+        // Force refresh of modpack dropdown for currently selected launcher
+        SwingUtilities.invokeLater(() -> {
+            if (launcherComboBox.getSelectedItem() != null) {
+                logger.info("Refreshing modpacks for currently selected launcher: {}", 
+                           ((LauncherInstallation) launcherComboBox.getSelectedItem()).getType());
+                loadModpacksForSelectedLauncher();
+            }
+        });
     }
 
     private void loadModpacksForSelectedLauncher() {
@@ -339,13 +377,15 @@ public class MainWindow extends JFrame {
         SwingUtilities.invokeLater(() -> {
             logger.info("Loading modpacks for {} (total detected: {})", selectedLauncher.getType(), detectedModpacks.size());
             
-            modpackComboModel.removeAllElements();
+            // Create a completely new model to force UI refresh
+            DefaultComboBoxModel<ModpackInstallation> newModel = new DefaultComboBoxModel<>();
+            
             int matchedCount = 0;
             for (ModpackInstallation modpack : detectedModpacks) {
                 logger.debug("Checking modpack: {} (launcher: {}) vs selected launcher: {}", 
                            modpack.getName(), modpack.getLauncherType(), selectedLauncher.getType());
                 if (modpack.getLauncherType() == selectedLauncher.getType()) {
-                    modpackComboModel.addElement(modpack);
+                    newModel.addElement(modpack);
                     matchedCount++;
                     logger.debug("Added modpack: {}", modpack.getDisplayName());
                 }
@@ -353,11 +393,25 @@ public class MainWindow extends JFrame {
             
             logger.info("Matched {} modpacks for {}", matchedCount, selectedLauncher.getType());
             
-            // Force UI update
+            // Clear and repopulate the existing combo box
+            modpackComboBox.removeAllItems();
+            for (int i = 0; i < newModel.getSize(); i++) {
+                modpackComboBox.addItem(newModel.getElementAt(i));
+            }
+            modpackComboModel = newModel;
+            
+            // Force UI refresh
             modpackComboBox.revalidate();
             modpackComboBox.repaint();
+            modpackComboBox.updateUI();
             
-            if (modpackComboModel.getSize() > 0) {
+            // Also refresh the parent panel
+            modpackComboBox.getParent().revalidate();
+            modpackComboBox.getParent().repaint();
+            
+            
+            // Load worlds for the selected modpack (if any)
+            if (newModel.getSize() > 0) {
                 modpackComboBox.setSelectedIndex(0);
                 loadWorldsForSelectedModpack();
             } else {
@@ -366,13 +420,7 @@ public class MainWindow extends JFrame {
                 logger.warn("No modpacks found for launcher {}", selectedLauncher.getType());
             }
             
-            logger.info("Loaded {} modpacks for {}", modpackComboModel.getSize(), selectedLauncher.getType());
-            
-            // Debug: Print all modpacks in the combo box
-            for (int i = 0; i < modpackComboModel.getSize(); i++) {
-                ModpackInstallation modpack = (ModpackInstallation) modpackComboModel.getElementAt(i);
-                logger.debug("Modpack in combo[{}]: {}", i, modpack.getDisplayName());
-            }
+            logger.info("Loaded {} modpacks for {}", newModel.getSize(), selectedLauncher.getType());
         });
     }
 
@@ -395,6 +443,7 @@ public class MainWindow extends JFrame {
             // Force UI update
             localWorldsList.revalidate();
             localWorldsList.repaint();
+            localWorldsList.updateUI();
             
             logger.info("Loaded {} worlds for {}", worlds.size(), selectedModpack.getName());
         });
@@ -1305,6 +1354,10 @@ public class MainWindow extends JFrame {
             System.setProperty("com.apple.mrj.application.apple.menu.about.name", "Minecraft Cloud Save");
             System.setProperty("apple.awt.application.name", "Minecraft Cloud Save");
             
+            // Modern macOS appearance
+            System.setProperty("apple.awt.application.appearance", "NSAppearanceNameDarkAqua");
+            System.setProperty("apple.awt.application.appearance", "NSAppearanceNameAqua");
+            
             // Enable full screen mode on macOS
             try {
                 Class<?> fullScreenUtilities = Class.forName("com.apple.eawt.FullScreenUtilities");
@@ -1315,6 +1368,21 @@ public class MainWindow extends JFrame {
             } catch (Exception e) {
                 // Ignore if not available
                 logger.debug("macOS full screen support not available");
+            }
+            
+            // Apply macOS-specific UI enhancements
+            try {
+                UIManager.put("Button.defaultButtonFollowsFocus", Boolean.FALSE);
+                UIManager.put("TabbedPane.contentBorderInsets", new java.awt.Insets(8, 8, 8, 8));
+                UIManager.put("TabbedPane.tabAreaInsets", new java.awt.Insets(4, 4, 0, 4));
+                UIManager.put("TabbedPane.selectedTabPadInsets", new java.awt.Insets(2, 2, 2, 2));
+                UIManager.put("ComboBox.background", UIManager.getColor("control"));
+                UIManager.put("ComboBox.selectionBackground", UIManager.getColor("textHighlight"));
+                UIManager.put("List.selectionBackground", UIManager.getColor("textHighlight"));
+                UIManager.put("List.selectionForeground", UIManager.getColor("textHighlightText"));
+                logger.info("Applied macOS-specific UI enhancements");
+            } catch (Exception e) {
+                logger.debug("macOS UI enhancements not applied: {}", e.getMessage());
             }
             
         } else if (osName.contains("win")) {

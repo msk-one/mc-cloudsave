@@ -29,12 +29,53 @@ public class GoogleDriveAuth {
     private static final Logger logger = LoggerFactory.getLogger(GoogleDriveAuth.class);
     private static final String APPLICATION_NAME = "Minecraft Cloud Save";
     private static final JsonFactory JSON_FACTORY = GsonFactory.getDefaultInstance();
-    private static final String TOKENS_DIRECTORY_PATH = "tokens";
+    private static final String TOKENS_DIRECTORY_PATH = getTokensDirectoryPath();
     private static final List<String> SCOPES = Collections.singletonList(DriveScopes.DRIVE_FILE);
     private static final String CREDENTIALS_FILE_PATH = "/credentials.json";
 
     private Drive driveService;
     private boolean isAuthenticated = false;
+
+    /**
+     * Determines the appropriate directory for storing OAuth tokens
+     * @return The path to the tokens directory
+     */
+    private static String getTokensDirectoryPath() {
+        String osName = System.getProperty("os.name").toLowerCase();
+        
+        if (osName.contains("mac")) {
+            // On macOS, use ~/Library/Application Support/Minecraft Cloud Save/tokens
+            String homeDir = System.getProperty("user.home");
+            return homeDir + "/Library/Application Support/Minecraft Cloud Save/tokens";
+        } else if (osName.contains("win")) {
+            // On Windows, use %APPDATA%/Minecraft Cloud Save/tokens
+            String appData = System.getProperty("user.home") + "/AppData/Roaming";
+            return appData + "/Minecraft Cloud Save/tokens";
+        } else {
+            // On Linux/Unix, use ~/.local/share/Minecraft Cloud Save/tokens
+            String homeDir = System.getProperty("user.home");
+            return homeDir + "/.local/share/Minecraft Cloud Save/tokens";
+        }
+    }
+
+    /**
+     * Ensures the tokens directory exists
+     */
+    private static void ensureTokensDirectoryExists() {
+        try {
+            java.io.File tokensDir = new java.io.File(TOKENS_DIRECTORY_PATH);
+            if (!tokensDir.exists()) {
+                boolean created = tokensDir.mkdirs();
+                if (created) {
+                    logger.info("Created tokens directory: {}", TOKENS_DIRECTORY_PATH);
+                } else {
+                    logger.warn("Failed to create tokens directory: {}", TOKENS_DIRECTORY_PATH);
+                }
+            }
+        } catch (Exception e) {
+            logger.error("Error creating tokens directory: {}", e.getMessage());
+        }
+    }
 
     /**
      * Creates an authorized Credential object.
@@ -43,6 +84,9 @@ public class GoogleDriveAuth {
      * @throws IOException If the credentials.json file cannot be found.
      */
     private Credential getCredentials(final NetHttpTransport HTTP_TRANSPORT) throws IOException {
+        // Ensure tokens directory exists
+        ensureTokensDirectoryExists();
+        
         // Load client secrets
         InputStream in = GoogleDriveAuth.class.getResourceAsStream(CREDENTIALS_FILE_PATH);
         if (in == null) {
@@ -67,6 +111,9 @@ public class GoogleDriveAuth {
      * @throws IOException If there's an error loading credentials.
      */
     private Credential getStoredCredentials(final NetHttpTransport HTTP_TRANSPORT) throws IOException {
+        // Ensure tokens directory exists
+        ensureTokensDirectoryExists();
+        
         // Load client secrets
         InputStream in = GoogleDriveAuth.class.getResourceAsStream(CREDENTIALS_FILE_PATH);
         if (in == null) {

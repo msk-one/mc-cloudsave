@@ -7,6 +7,7 @@ public enum LauncherType {
     VANILLA("Minecraft Launcher", "Official Minecraft Launcher"),
     CURSEFORGE("CurseForge", "CurseForge Launcher"),
     PRISM("Prism Launcher", "Prism Launcher"),
+    TECHNIC("Technic Launcher", "Technic Platform Launcher"),
     UNKNOWN("Unknown", "Unknown or unsupported launcher");
 
     private final String displayName;

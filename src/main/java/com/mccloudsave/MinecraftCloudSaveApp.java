@@ -43,12 +43,29 @@ public class MinecraftCloudSaveApp {
             String systemLF = UIManager.getSystemLookAndFeelClassName();
             UIManager.setLookAndFeel(systemLF);
             
-            // Log which look and feel was applied
+            // Apply platform-specific enhancements
             String osName = System.getProperty("os.name").toLowerCase();
-            if (osName.contains("win")) {
-                logger.info("Applied Windows Look and Feel: {}", systemLF);
-            } else if (osName.contains("mac")) {
+            if (osName.contains("mac")) {
                 logger.info("Applied macOS Look and Feel: {}", systemLF);
+                
+                // Additional macOS-specific UI properties for modern appearance
+                UIManager.put("Button.defaultButtonFollowsFocus", Boolean.FALSE);
+                UIManager.put("TabbedPane.contentBorderInsets", new java.awt.Insets(8, 8, 8, 8));
+                UIManager.put("TabbedPane.tabAreaInsets", new java.awt.Insets(4, 4, 0, 4));
+                UIManager.put("TabbedPane.selectedTabPadInsets", new java.awt.Insets(2, 2, 2, 2));
+                UIManager.put("ComboBox.background", UIManager.getColor("control"));
+                UIManager.put("ComboBox.selectionBackground", UIManager.getColor("textHighlight"));
+                UIManager.put("List.selectionBackground", UIManager.getColor("textHighlight"));
+                UIManager.put("List.selectionForeground", UIManager.getColor("textHighlightText"));
+                
+                // Modern macOS font rendering
+                System.setProperty("apple.awt.textantialiasing", "on");
+                System.setProperty("apple.awt.graphics.UseQuartz", "true");
+                
+                logger.info("Applied additional macOS UI enhancements");
+                
+            } else if (osName.contains("win")) {
+                logger.info("Applied Windows Look and Feel: {}", systemLF);
             } else if (osName.contains("nix") || osName.contains("nux")) {
                 logger.info("Applied Linux Look and Feel: {}", systemLF);
             } else {
