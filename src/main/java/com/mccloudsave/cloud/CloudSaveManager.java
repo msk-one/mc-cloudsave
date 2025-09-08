@@ -8,6 +8,7 @@ import com.google.api.services.drive.Drive;
 import com.google.api.services.drive.model.File;
 import com.google.api.services.drive.model.FileList;
 import com.mccloudsave.auth.GoogleDriveAuth;
+import com.mccloudsave.launcher.LauncherType;
 import com.mccloudsave.util.CompressionUtils;
 import com.mccloudsave.world.MinecraftWorld;
 import org.slf4j.Logger;
@@ -310,6 +311,22 @@ public class CloudSaveManager {
         metadata.put("compressedSize", Files.size(zipPath));
         metadata.put("uploadDate", LocalDateTime.now().toString());
         metadata.put("lastPlayed", world.getLastPlayed().toString());
+        
+        // Add modpack/installation information
+        if (world.getSourceInstallation() != null) {
+            metadata.put("launcherType", world.getSourceInstallation().getLauncherType().name());
+            metadata.put("modpackName", world.getSourceInstallation().getModpackName());
+            metadata.put("modpackVersion", world.getSourceInstallation().getModpackVersion());
+            metadata.put("isVanilla", world.getSourceInstallation().isVanilla());
+            metadata.put("installationId", world.getSourceInstallation().getId());
+        }
+        
+        // Add world icon if available
+        String iconBase64 = world.getIconAsBase64();
+        if (iconBase64 != null) {
+            metadata.put("iconBase64", iconBase64);
+        }
+        
         return metadata;
     }
 
@@ -320,15 +337,101 @@ public class CloudSaveManager {
         try {
             String worldName = extractWorldNameFromFileName(file.getName());
             
+            // Try to find and read associated metadata file
+            LauncherType launcherType = null;
+            String modpackName = null;
+            String modpackVersion = null;
+            String minecraftVersion = null;
+            String iconBase64 = null;
+            
+            try {
+                String metadataFileName = worldName + "_metadata.json";
+                JsonNode metadata = findAndReadMetadataFile(metadataFileName);
+                
+                if (metadata != null) {
+                    if (metadata.has("launcherType")) {
+                        String launcherTypeStr = metadata.get("launcherType").asText();
+                        try {
+                            launcherType = LauncherType.valueOf(launcherTypeStr);
+                        } catch (IllegalArgumentException e) {
+                            logger.debug("Unknown launcher type: {}", launcherTypeStr);
+                        }
+                    }
+                    
+                    modpackName = metadata.has("modpackName") && !metadata.get("modpackName").isNull() 
+                        ? metadata.get("modpackName").asText() : null;
+                    modpackVersion = metadata.has("modpackVersion") && !metadata.get("modpackVersion").isNull()
+                        ? metadata.get("modpackVersion").asText() : null;
+                    minecraftVersion = metadata.has("minecraftVersion") && !metadata.get("minecraftVersion").isNull()
+                        ? metadata.get("minecraftVersion").asText() : null;
+                    iconBase64 = metadata.has("iconBase64") && !metadata.get("iconBase64").isNull()
+                        ? metadata.get("iconBase64").asText() : null;
+                }
+            } catch (Exception e) {
+                logger.debug("Could not read metadata for world {}: {}", worldName, e.getMessage());
+            }
+            
             return new CloudSaveMetadata(
                 file.getId(),
                 worldName,
                 file.getSize(),
                 LocalDateTime.parse(file.getModifiedTime().toStringRfc3339().substring(0, 19)),
-                file.getName()
+                file.getName(),
+                launcherType,
+                modpackName,
+                modpackVersion,
+                minecraftVersion,
+                iconBase64
             );
         } catch (Exception e) {
             logger.error("Error creating cloud save metadata for file: {}", file.getName(), e);
+            return null;
+        }
+    }
+
+    /**
+     * Finds and reads a metadata file from Google Drive
+     */
+    private JsonNode findAndReadMetadataFile(String metadataFileName) throws IOException {
+        if (!googleAuth.isAuthenticated()) {
+            return null;
+        }
+        
+        ensureCloudSaveFolderExists();
+        
+        try {
+            Drive drive = googleAuth.getDriveService();
+            
+            String query = String.format("name='%s' and parents in '%s' and trashed=false", 
+                                        metadataFileName, cloudSaveFolderId);
+            FileList result = drive.files().list()
+                .setQ(query)
+                .setSpaces("drive")
+                .execute();
+                
+            List<File> files = result.getFiles();
+            if (files.isEmpty()) {
+                return null;
+            }
+            
+            // Download and parse the metadata file
+            File metadataFile = files.get(0);
+            java.io.InputStream inputStream = drive.files().get(metadataFile.getId()).executeMediaAsInputStream();
+            
+            // Read all bytes using Java 8 compatible method
+            java.io.ByteArrayOutputStream buffer = new java.io.ByteArrayOutputStream();
+            int nRead;
+            byte[] data = new byte[1024];
+            while ((nRead = inputStream.read(data, 0, data.length)) != -1) {
+                buffer.write(data, 0, nRead);
+            }
+            buffer.flush();
+            
+            ByteArrayInputStream metadataStream = new ByteArrayInputStream(buffer.toByteArray());
+            return objectMapper.readTree(metadataStream);
+            
+        } catch (Exception e) {
+            logger.debug("Error reading metadata file {}: {}", metadataFileName, e.getMessage());
             return null;
         }
     }

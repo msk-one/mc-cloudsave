@@ -1,7 +1,11 @@
 package com.mccloudsave.world;
 
+import com.mccloudsave.launcher.ModpackInstallation;
+
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.LocalDateTime;
+import java.util.Base64;
 
 /**
  * Represents a Minecraft world/save
@@ -21,10 +25,12 @@ public class MinecraftWorld {
     private final String levelType;
     private final Path iconPath;
     private final boolean isValid;
+    private final ModpackInstallation sourceInstallation;
 
     public MinecraftWorld(String worldName, Path worldPath, LocalDateTime lastPlayed, LocalDateTime creationDate,
                          String gameMode, String difficulty, long worldSize, String minecraftVersion, String seed,
-                         boolean hardcore, boolean cheatsEnabled, String levelType, Path iconPath, boolean isValid) {
+                         boolean hardcore, boolean cheatsEnabled, String levelType, Path iconPath, boolean isValid,
+                         ModpackInstallation sourceInstallation) {
         this.worldName = worldName;
         this.worldPath = worldPath;
         this.lastPlayed = lastPlayed;
@@ -39,6 +45,15 @@ public class MinecraftWorld {
         this.levelType = levelType;
         this.iconPath = iconPath;
         this.isValid = isValid;
+        this.sourceInstallation = sourceInstallation;
+    }
+
+    // Constructor for backward compatibility
+    public MinecraftWorld(String worldName, Path worldPath, LocalDateTime lastPlayed, LocalDateTime creationDate,
+                         String gameMode, String difficulty, long worldSize, String minecraftVersion, String seed,
+                         boolean hardcore, boolean cheatsEnabled, String levelType, Path iconPath, boolean isValid) {
+        this(worldName, worldPath, lastPlayed, creationDate, gameMode, difficulty, worldSize, minecraftVersion, 
+             seed, hardcore, cheatsEnabled, levelType, iconPath, isValid, null);
     }
 
     public String getWorldName() {
@@ -97,6 +112,10 @@ public class MinecraftWorld {
         return isValid;
     }
 
+    public ModpackInstallation getSourceInstallation() {
+        return sourceInstallation;
+    }
+
     public String getFormattedSize() {
         if (worldSize < 1024) {
             return worldSize + " B";
@@ -109,9 +128,31 @@ public class MinecraftWorld {
         }
     }
 
+    /**
+     * Gets the world icon as a base64 encoded string
+     * @return base64 encoded icon data, or null if no icon exists
+     */
+    public String getIconAsBase64() {
+        if (iconPath == null || !Files.exists(iconPath)) {
+            return null;
+        }
+        
+        try {
+            byte[] iconData = Files.readAllBytes(iconPath);
+            return Base64.getEncoder().encodeToString(iconData);
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
     @Override
     public String toString() {
-        return String.format("%s (%s) - %s", worldName, gameMode, getFormattedSize());
+        if (sourceInstallation != null) {
+            return String.format("%s (%s) - %s [%s]", worldName, gameMode, getFormattedSize(), 
+                                sourceInstallation.getShortDisplayName());
+        } else {
+            return String.format("%s (%s) - %s", worldName, gameMode, getFormattedSize());
+        }
     }
 
     @Override

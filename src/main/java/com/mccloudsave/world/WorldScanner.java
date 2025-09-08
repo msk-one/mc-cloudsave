@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.mccloudsave.launcher.LauncherInstallation;
 import com.mccloudsave.launcher.LauncherType;
+import com.mccloudsave.launcher.ModpackInstallation;
 import org.apache.commons.io.FileUtils;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -26,7 +27,32 @@ public class WorldScanner {
     private final ObjectMapper objectMapper = new ObjectMapper();
 
     /**
-     * Scans for worlds in the given launcher installation
+     * Scans for worlds in the given modpack installation
+     * @param modpackInstallation The modpack installation to scan
+     * @return List of discovered worlds
+     */
+    public List<MinecraftWorld> scanWorlds(ModpackInstallation modpackInstallation) {
+        List<MinecraftWorld> worlds = new ArrayList<>();
+        
+        if (modpackInstallation == null || !modpackInstallation.isValid()) {
+            logger.warn("Cannot scan worlds for invalid modpack installation");
+            return worlds;
+        }
+
+        logger.info("Scanning worlds for {} at {}", modpackInstallation.getName(), modpackInstallation.getSavesDirectory());
+
+        try {
+            worlds.addAll(scanDirectoryWorlds(modpackInstallation.getSavesDirectory(), modpackInstallation));
+        } catch (Exception e) {
+            logger.error("Error scanning worlds for {}", modpackInstallation.getName(), e);
+        }
+
+        logger.info("Found {} worlds in {}", worlds.size(), modpackInstallation.getName());
+        return worlds;
+    }
+
+    /**
+     * Scans for worlds in the given launcher installation (backward compatibility)
      * @param installation The launcher installation to scan
      * @return List of discovered worlds
      */
@@ -332,6 +358,137 @@ public class WorldScanner {
         }
     }
     
+    /**
+     * Scans worlds in a specific directory with modpack installation context
+     */
+    private List<MinecraftWorld> scanDirectoryWorlds(Path savesDirectory, ModpackInstallation modpackInstallation) {
+        List<MinecraftWorld> worlds = new ArrayList<>();
+        
+        if (!Files.exists(savesDirectory) || !Files.isDirectory(savesDirectory)) {
+            logger.debug("Saves directory does not exist: {}", savesDirectory);
+            return worlds;
+        }
+        
+        try (Stream<Path> worldStream = Files.list(savesDirectory)) {
+            worldStream.filter(Files::isDirectory).forEach(worldPath -> {
+                try {
+                    MinecraftWorld world = loadWorldFromDirectory(worldPath, modpackInstallation);
+                    if (world != null && world.isValid()) {
+                        worlds.add(world);
+                    }
+                } catch (Exception e) {
+                    logger.debug("Error loading world from {}: {}", worldPath, e.getMessage());
+                }
+            });
+        } catch (IOException e) {
+            logger.error("Error listing worlds in saves directory: {}", savesDirectory, e);
+        }
+        
+        return worlds;
+    }
+
+    /**
+     * Loads a world from directory with modpack installation context
+     */
+    private MinecraftWorld loadWorldFromDirectory(Path worldPath, ModpackInstallation modpackInstallation) {
+        try {
+            String worldName = worldPath.getFileName().toString();
+            
+            // Get basic file timestamps
+            LocalDateTime lastModified = LocalDateTime.ofInstant(
+                Instant.ofEpochMilli(Files.getLastModifiedTime(worldPath).toMillis()),
+                ZoneId.systemDefault()
+            );
+            
+            // Calculate world size
+            long worldSize = 0;
+            try {
+                worldSize = FileUtils.sizeOfDirectory(worldPath.toFile());
+            } catch (Exception e) {
+                logger.debug("Could not calculate size for world {}: {}", worldName, e.getMessage());
+            }
+            
+            // Extract world information (enhanced with modpack context)
+            WorldInfo info = extractWorldInfo(worldPath, modpackInstallation);
+            
+            // Look for world icon
+            Path iconPath = worldPath.resolve("icon.png");
+            if (!Files.exists(iconPath)) {
+                iconPath = null;
+            }
+            
+            return new MinecraftWorld(
+                worldName,
+                worldPath,
+                lastModified, // Last played
+                lastModified, // Creation date (approximation)
+                info.gameMode,
+                info.difficulty,
+                worldSize,
+                info.minecraftVersion,
+                info.seed,
+                info.hardcore,
+                info.cheatsEnabled,
+                info.levelType,
+                iconPath,
+                true, // Assume valid if we can read it
+                modpackInstallation // Source installation
+            );
+            
+        } catch (Exception e) {
+            logger.error("Error loading world from {}: {}", worldPath, e.getMessage(), e);
+            return null;
+        }
+    }
+
+    /**
+     * Extracts world information with modpack installation context
+     */
+    private WorldInfo extractWorldInfo(Path worldDir, ModpackInstallation modpackInstallation) {
+        WorldInfo info = new WorldInfo();
+        
+        try {
+            // Use modpack-specific version information if available
+            if (modpackInstallation.getMinecraftVersion() != null) {
+                info.minecraftVersion = modpackInstallation.getMinecraftVersion();
+            } else {
+                info.minecraftVersion = guessMinecraftVersion(modpackInstallation.getLauncherType());
+            }
+            
+            // Try to extract info from session.lock or other files
+            Path sessionLock = worldDir.resolve("session.lock");
+            
+            // For now, we'll use reasonable defaults based on common patterns
+            // In a full implementation, you would parse the NBT data from level.dat
+            
+            // Try to guess game mode based on directory structure or files
+            if (Files.exists(worldDir.resolve("playerdata"))) {
+                info.gameMode = "Survival";
+            } else {
+                info.gameMode = "Creative";
+            }
+            
+            // Set reasonable defaults (difficulty cannot be reliably detected without NBT parsing)
+            info.difficulty = "Unknown";
+            info.seed = "Unknown";
+            info.hardcore = false;
+            info.cheatsEnabled = false;
+            info.levelType = "Default";
+            
+            // Try to detect hardcore mode from world name patterns
+            String worldName = worldDir.getFileName().toString().toLowerCase();
+            if (worldName.contains("hardcore") || worldName.contains("hc")) {
+                info.hardcore = true;
+                info.gameMode = "Hardcore";
+            }
+            
+        } catch (Exception e) {
+            logger.debug("Could not extract detailed world info: {}", e.getMessage());
+        }
+        
+        return info;
+    }
+
     /**
      * Helper class to hold extracted world information
      */

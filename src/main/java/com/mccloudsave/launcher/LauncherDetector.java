@@ -11,6 +11,7 @@ import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.stream.Stream;
 
 /**
  * Service for detecting Minecraft launcher installations
@@ -45,6 +46,26 @@ public class LauncherDetector {
         }
         
         logger.info("Detected {} launcher installations", installations.size());
+        return installations;
+    }
+
+    /**
+     * Detects all available modpack/instance installations across all launchers
+     * @return List of detected modpack installations
+     */
+    public List<ModpackInstallation> detectModpackInstallations() {
+        List<ModpackInstallation> installations = new ArrayList<>();
+        
+        // Detect vanilla Minecraft profiles
+        installations.addAll(detectVanillaProfiles());
+        
+        // Detect CurseForge instances
+        installations.addAll(detectCurseForgeInstances());
+        
+        // Detect Prism Launcher instances
+        installations.addAll(detectPrismInstances());
+        
+        logger.info("Detected {} modpack/instance installations", installations.size());
         return installations;
     }
 
@@ -170,5 +191,318 @@ public class LauncherDetector {
             logger.error("Error detecting Prism Launcher", e);
             return null;
         }
+    }
+
+    /**
+     * Detects vanilla Minecraft profiles/installations
+     */
+    private List<ModpackInstallation> detectVanillaProfiles() {
+        List<ModpackInstallation> installations = new ArrayList<>();
+        
+        try {
+            String os = System.getProperty("os.name").toLowerCase();
+            Path minecraftDir;
+            
+            if (os.contains("win")) {
+                minecraftDir = Paths.get(System.getProperty("user.home"), "AppData", "Roaming", ".minecraft");
+            } else if (os.contains("mac")) {
+                minecraftDir = Paths.get(System.getProperty("user.home"), "Library", "Application Support", "minecraft");
+            } else {
+                minecraftDir = Paths.get(System.getProperty("user.home"), ".minecraft");
+            }
+            
+            if (!Files.exists(minecraftDir)) {
+                return installations;
+            }
+            
+            Path savesDir = minecraftDir.resolve("saves");
+            Path launcherProfiles = minecraftDir.resolve("launcher_profiles.json");
+            
+            // Add default vanilla installation
+            if (Files.exists(savesDir) && Files.isDirectory(savesDir)) {
+                installations.add(new ModpackInstallation(
+                    "vanilla-default",
+                    "Vanilla Minecraft",
+                    LauncherType.VANILLA,
+                    minecraftDir,
+                    savesDir,
+                    "Latest", // We could parse this from version_manifest.json
+                    null, // No modpack
+                    null, // No modpack version
+                    true, // Is vanilla
+                    true
+                ));
+            }
+            
+            // Parse profiles for different game directories
+            if (Files.exists(launcherProfiles)) {
+                try {
+                    JsonNode profiles = objectMapper.readTree(launcherProfiles.toFile());
+                    JsonNode profilesNode = profiles.get("profiles");
+                    
+                    if (profilesNode != null && profilesNode.isObject()) {
+                        profilesNode.fields().forEachRemaining(entry -> {
+                            String profileId = entry.getKey();
+                            JsonNode profile = entry.getValue();
+                            
+                            String name = profile.has("name") ? profile.get("name").asText() : profileId;
+                            String gameDir = profile.has("gameDir") ? profile.get("gameDir").asText() : null;
+                            String version = profile.has("lastVersionId") ? profile.get("lastVersionId").asText() : "Unknown";
+                            
+                            if (gameDir != null && !gameDir.isEmpty()) {
+                                Path gameDirPath = Paths.get(gameDir);
+                                Path profileSavesDir = gameDirPath.resolve("saves");
+                                
+                                if (Files.exists(profileSavesDir) && Files.isDirectory(profileSavesDir)) {
+                                    installations.add(new ModpackInstallation(
+                                        "vanilla-" + profileId,
+                                        name,
+                                        LauncherType.VANILLA,
+                                        gameDirPath,
+                                        profileSavesDir,
+                                        version,
+                                        null,
+                                        null,
+                                        true,
+                                        true
+                                    ));
+                                }
+                            }
+                        });
+                    }
+                } catch (IOException e) {
+                    logger.warn("Could not parse launcher profiles for vanilla installations", e);
+                }
+            }
+            
+        } catch (Exception e) {
+            logger.error("Error detecting vanilla profiles", e);
+        }
+        
+        return installations;
+    }
+
+    /**
+     * Detects CurseForge modpack instances
+     */
+    private List<ModpackInstallation> detectCurseForgeInstances() {
+        List<ModpackInstallation> installations = new ArrayList<>();
+        
+        try {
+            String os = System.getProperty("os.name").toLowerCase();
+            Path curseforgeDir;
+            
+            if (os.contains("win")) {
+                curseforgeDir = Paths.get(System.getProperty("user.home"), "Documents", "Curse", "Minecraft");
+                if (!Files.exists(curseforgeDir)) {
+                    curseforgeDir = Paths.get(System.getProperty("user.home"), "curseforge", "minecraft");
+                }
+            } else if (os.contains("mac")) {
+                curseforgeDir = Paths.get(System.getProperty("user.home"), "Library", "Application Support", "curseforge", "minecraft");
+            } else {
+                curseforgeDir = Paths.get(System.getProperty("user.home"), ".local", "share", "curseforge", "minecraft");
+            }
+            
+            if (!Files.exists(curseforgeDir)) {
+                return installations;
+            }
+            
+            Path instancesDir = curseforgeDir.resolve("Instances");
+            if (!Files.exists(instancesDir) || !Files.isDirectory(instancesDir)) {
+                return installations;
+            }
+            
+            try (Stream<Path> instanceStream = Files.list(instancesDir)) {
+                instanceStream.filter(Files::isDirectory).forEach(instancePath -> {
+                    try {
+                        String instanceName = instancePath.getFileName().toString();
+                        logger.debug("Processing CurseForge instance: {}", instanceName);
+                        
+                        Path savesDir = instancePath.resolve("saves");
+                        Path minecraftDir = instancePath.resolve("minecraft");
+                        
+                        // Check if saves directory exists in instance or minecraft subdirectory
+                        if (!Files.exists(savesDir) && Files.exists(minecraftDir)) {
+                            savesDir = minecraftDir.resolve("saves");
+                        }
+                        
+                        logger.debug("CurseForge instance {} - saves dir: {} (exists: {})", 
+                                   instanceName, savesDir, Files.exists(savesDir));
+                        
+                        if (Files.exists(savesDir) && Files.isDirectory(savesDir)) {
+                            // Try to read modpack info from minecraftinstance.json
+                            String modpackName = instanceName;
+                            String modpackVersion = null;
+                            String minecraftVersion = "Unknown";
+                            
+                            Path instanceJson = instancePath.resolve("minecraftinstance.json");
+                            if (Files.exists(instanceJson)) {
+                                try {
+                                    JsonNode instanceInfo = objectMapper.readTree(instanceJson.toFile());
+                                    if (instanceInfo.has("name")) {
+                                        modpackName = instanceInfo.get("name").asText();
+                                    }
+                                    if (instanceInfo.has("gameVersion")) {
+                                        minecraftVersion = instanceInfo.get("gameVersion").asText();
+                                    }
+                                    if (instanceInfo.has("version")) {
+                                        modpackVersion = instanceInfo.get("version").asText();
+                                    }
+                                    logger.debug("Parsed metadata for {}: modpack={}, version={}, mc={}", 
+                                               instanceName, modpackName, modpackVersion, minecraftVersion);
+                                } catch (IOException e) {
+                                    logger.debug("Could not parse instance info for {}", instanceName, e);
+                                }
+                            }
+                            
+                            ModpackInstallation installation = new ModpackInstallation(
+                                "curseforge-" + instanceName,
+                                instanceName,
+                                LauncherType.CURSEFORGE,
+                                instancePath,
+                                savesDir,
+                                minecraftVersion,
+                                modpackName,
+                                modpackVersion,
+                                false,
+                                true
+                            );
+                            installations.add(installation);
+                            logger.info("Added CurseForge installation: {}", installation.getDisplayName());
+                        } else {
+                            logger.debug("CurseForge instance {} has no saves directory", instanceName);
+                        }
+                    } catch (Exception e) {
+                        logger.error("Error processing CurseForge instance: {}", instancePath, e);
+                    }
+                });
+            }
+            
+        } catch (Exception e) {
+            logger.error("Error detecting CurseForge instances", e);
+        }
+        
+        return installations;
+    }
+
+    /**
+     * Detects Prism Launcher instances
+     */
+    private List<ModpackInstallation> detectPrismInstances() {
+        List<ModpackInstallation> installations = new ArrayList<>();
+        
+        try {
+            String os = System.getProperty("os.name").toLowerCase();
+            Path prismDir;
+            
+            if (os.contains("win")) {
+                prismDir = Paths.get(System.getProperty("user.home"), "AppData", "Roaming", "PrismLauncher");
+            } else if (os.contains("mac")) {
+                prismDir = Paths.get(System.getProperty("user.home"), "Library", "Application Support", "PrismLauncher");
+            } else {
+                prismDir = Paths.get(System.getProperty("user.home"), ".local", "share", "PrismLauncher");
+            }
+            
+            if (!Files.exists(prismDir)) {
+                return installations;
+            }
+            
+            Path instancesDir = prismDir.resolve("instances");
+            if (!Files.exists(instancesDir) || !Files.isDirectory(instancesDir)) {
+                return installations;
+            }
+            
+            try (Stream<Path> instanceStream = Files.list(instancesDir)) {
+                instanceStream.filter(Files::isDirectory).forEach(instancePath -> {
+                    try {
+                        String instanceName = instancePath.getFileName().toString();
+                        logger.debug("Processing Prism instance: {}", instanceName);
+                        
+                        // Check for minecraft directory (both .minecraft and minecraft)
+                        Path dotMinecraftDir = instancePath.resolve(".minecraft");
+                        Path minecraftDir = instancePath.resolve("minecraft");
+                        Path actualMinecraftDir = null;
+                        Path savesDir = null;
+                        
+                        if (Files.exists(dotMinecraftDir)) {
+                            actualMinecraftDir = dotMinecraftDir;
+                            savesDir = dotMinecraftDir.resolve("saves");
+                        } else if (Files.exists(minecraftDir)) {
+                            actualMinecraftDir = minecraftDir;
+                            savesDir = minecraftDir.resolve("saves");
+                        }
+                        
+                        logger.debug("Prism instance {} - minecraft dir: {} (exists: {}), saves dir: {} (exists: {})", 
+                                   instanceName, actualMinecraftDir, actualMinecraftDir != null, 
+                                   savesDir, savesDir != null && Files.exists(savesDir));
+                        
+                        if (savesDir != null && Files.exists(savesDir) && Files.isDirectory(savesDir)) {
+                            // Try to read instance info from instance.cfg
+                            String modpackName = instanceName;
+                            String modpackVersion = null;
+                            String minecraftVersion = "Unknown";
+                            
+                            Path instanceCfg = instancePath.resolve("instance.cfg");
+                            if (Files.exists(instanceCfg)) {
+                                try {
+                                    List<String> lines = Files.readAllLines(instanceCfg);
+                                    for (String line : lines) {
+                                        if (line.startsWith("name=")) {
+                                            modpackName = line.substring(5);
+                                        } else if (line.startsWith("IntendedVersion=")) {
+                                            minecraftVersion = line.substring(16);
+                                        }
+                                    }
+                                    logger.debug("Parsed Prism config for {}: name={}, version={}", 
+                                               instanceName, modpackName, minecraftVersion);
+                                } catch (IOException e) {
+                                    logger.debug("Could not parse instance config for {}", instanceName, e);
+                                }
+                            }
+                            
+                            // Check if it's a modpack by looking for mods directory
+                            Path modsDir = actualMinecraftDir.resolve("mods");
+                            boolean hasModsDir = Files.exists(modsDir) && Files.isDirectory(modsDir);
+                            boolean hasMods = false;
+                            
+                            if (hasModsDir) {
+                                try (Stream<Path> modsStream = Files.list(modsDir)) {
+                                    hasMods = modsStream.anyMatch(path -> path.toString().toLowerCase().endsWith(".jar"));
+                                } catch (IOException e) {
+                                    logger.debug("Error checking mods directory for {}", instanceName, e);
+                                }
+                            }
+                            
+                            logger.debug("Prism instance {} - has mods dir: {}, has mods: {}", 
+                                       instanceName, hasModsDir, hasMods);
+                            
+                            ModpackInstallation installation = new ModpackInstallation(
+                                "prism-" + instanceName,
+                                instanceName,
+                                LauncherType.PRISM,
+                                instancePath,
+                                savesDir,
+                                minecraftVersion,
+                                hasMods ? modpackName : null,
+                                modpackVersion,
+                                !hasMods,
+                                true
+                            );
+                            installations.add(installation);
+                            logger.info("Added Prism installation: {}", installation.getDisplayName());
+                        } else {
+                            logger.debug("Prism instance {} has no saves directory", instanceName);
+                        }
+                    } catch (Exception e) {
+                        logger.error("Error processing Prism instance: {}", instancePath, e);
+                    }
+                });
+            }
+            
+        } catch (Exception e) {
+            logger.error("Error detecting Prism instances", e);
+        }
+        
+        return installations;
     }
 }

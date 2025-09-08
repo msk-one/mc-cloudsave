@@ -5,6 +5,7 @@ import com.mccloudsave.cloud.CloudSaveManager;
 import com.mccloudsave.cloud.CloudSaveMetadata;
 import com.mccloudsave.launcher.LauncherDetector;
 import com.mccloudsave.launcher.LauncherInstallation;
+import com.mccloudsave.launcher.ModpackInstallation;
 import com.mccloudsave.world.MinecraftWorld;
 import com.mccloudsave.world.WorldOperations;
 import com.mccloudsave.world.WorldScanner;
@@ -14,9 +15,11 @@ import org.slf4j.LoggerFactory;
 import javax.swing.*;
 import javax.swing.event.ListSelectionEvent;
 import javax.swing.event.ListSelectionListener;
+import java.awt.Dimension;
 import java.awt.*;
 import java.awt.event.ActionEvent;
 import java.awt.event.ActionListener;
+import java.awt.image.BufferedImage;
 import java.nio.file.Files;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
@@ -42,19 +45,21 @@ public class MainWindow extends JFrame {
     private DefaultListModel<MinecraftWorld> localWorldsModel;
     private JComboBox<LauncherInstallation> launcherComboBox;
     private DefaultComboBoxModel<LauncherInstallation> launcherComboModel;
+    private JComboBox<ModpackInstallation> modpackComboBox;
+    private DefaultComboBoxModel<ModpackInstallation> modpackComboModel;
     
     private JList<CloudSaveMetadata> cloudSavesList;
     private DefaultListModel<CloudSaveMetadata> cloudSavesModel;
     private JLabel cloudStatusLabel;
     
     private WorldInfoPanel localWorldInfoPanel;
-    private WorldInfoPanel cloudWorldInfoPanel;
     
     private JLabel authStatusLabel;
     private JButton authenticateButton;
     private JLabel userInfoLabel;
     
     private List<LauncherInstallation> detectedLaunchers;
+    private List<ModpackInstallation> detectedModpacks;
 
     public MainWindow() {
         this.launcherDetector = new LauncherDetector();
@@ -103,14 +108,22 @@ public class MainWindow extends JFrame {
     private JPanel createLocalWorldsPanel() {
         JPanel panel = new JPanel(new BorderLayout());
         
-        // Top panel with launcher selection
+        // Top panel with launcher and modpack selection
         JPanel topPanel = new JPanel(new FlowLayout(FlowLayout.LEFT));
         topPanel.add(new JLabel("Launcher:"));
         
         launcherComboModel = new DefaultComboBoxModel<>();
         launcherComboBox = new JComboBox<>(launcherComboModel);
-        launcherComboBox.addActionListener(e -> loadWorldsForSelectedLauncher());
+        launcherComboBox.addActionListener(e -> loadModpacksForSelectedLauncher());
         topPanel.add(launcherComboBox);
+        
+        topPanel.add(new JLabel("Instance/Modpack:"));
+        
+        modpackComboModel = new DefaultComboBoxModel<>();
+        modpackComboBox = new JComboBox<>(modpackComboModel);
+        modpackComboBox.setPreferredSize(new Dimension(300, 25));
+        modpackComboBox.addActionListener(e -> loadWorldsForSelectedModpack());
+        topPanel.add(modpackComboBox);
         
         JButton refreshButton = new JButton("Refresh");
         refreshButton.addActionListener(e -> refreshLaunchers());
@@ -190,39 +203,16 @@ public class MainWindow extends JFrame {
         
         panel.add(topPanel, BorderLayout.NORTH);
         
-        // Create split pane for cloud saves list and info panel
-        JSplitPane splitPane = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT);
-        splitPane.setResizeWeight(0.7); // Give 70% to cloud saves list, max 30% to info panel
-        
-        // Left side - cloud saves list
+        // Cloud saves list (full width, no sidebar)
         cloudSavesModel = new DefaultListModel<>();
         cloudSavesList = new JList<>(cloudSavesModel);
         cloudSavesList.setSelectionMode(ListSelectionModel.MULTIPLE_INTERVAL_SELECTION);
         cloudSavesList.setCellRenderer(new CloudSaveListCellRenderer());
         
-        // Add selection listener for world info panel
-        cloudSavesList.addListSelectionListener(new ListSelectionListener() {
-            @Override
-            public void valueChanged(ListSelectionEvent e) {
-                if (!e.getValueIsAdjusting()) {
-                    updateCloudSaveInfoPanel();
-                }
-            }
-        });
-        
         JScrollPane cloudSavesScrollPane = new JScrollPane(cloudSavesList);
         cloudSavesScrollPane.setBorder(BorderFactory.createTitledBorder("Cloud Saves"));
-        cloudSavesScrollPane.setMinimumSize(new Dimension(300, 200));
         
-        // Right side - cloud save info panel
-        cloudWorldInfoPanel = new WorldInfoPanel();
-        cloudWorldInfoPanel.setMinimumSize(new Dimension(300, 200));
-        cloudWorldInfoPanel.setMaximumSize(new Dimension(400, Integer.MAX_VALUE)); // Max 30% of typical 1200px window
-        
-        splitPane.setLeftComponent(cloudSavesScrollPane);
-        splitPane.setRightComponent(cloudWorldInfoPanel);
-        
-        panel.add(splitPane, BorderLayout.CENTER);
+        panel.add(cloudSavesScrollPane, BorderLayout.CENTER);
         
         // Bottom panel with action buttons
         JPanel bottomPanel = new JPanel(new FlowLayout());
@@ -316,8 +306,9 @@ public class MainWindow extends JFrame {
 
     private void loadLaunchers() {
         SwingUtilities.invokeLater(() -> {
-            logger.info("Loading Minecraft launchers...");
+            logger.info("Loading Minecraft launchers and modpacks...");
             detectedLaunchers = launcherDetector.detectLaunchers();
+            detectedModpacks = launcherDetector.detectModpackInstallations();
             
             launcherComboModel.removeAllElements();
             for (LauncherInstallation launcher : detectedLaunchers) {
@@ -326,10 +317,11 @@ public class MainWindow extends JFrame {
             
             if (!detectedLaunchers.isEmpty()) {
                 launcherComboBox.setSelectedIndex(0);
-                loadWorldsForSelectedLauncher();
+                loadModpacksForSelectedLauncher();
             }
             
-            logger.info("Loaded {} launchers", detectedLaunchers.size());
+            logger.info("Loaded {} launchers and {} modpack installations", 
+                       detectedLaunchers.size(), detectedModpacks.size());
         });
     }
 
@@ -337,22 +329,74 @@ public class MainWindow extends JFrame {
         loadLaunchers();
     }
 
-    private void loadWorldsForSelectedLauncher() {
+    private void loadModpacksForSelectedLauncher() {
         LauncherInstallation selectedLauncher = (LauncherInstallation) launcherComboBox.getSelectedItem();
         if (selectedLauncher == null) {
+            logger.debug("No launcher selected");
             return;
         }
         
         SwingUtilities.invokeLater(() -> {
-            logger.info("Loading worlds for {}", selectedLauncher.getType());
-            List<MinecraftWorld> worlds = worldScanner.scanWorlds(selectedLauncher);
+            logger.info("Loading modpacks for {} (total detected: {})", selectedLauncher.getType(), detectedModpacks.size());
+            
+            modpackComboModel.removeAllElements();
+            int matchedCount = 0;
+            for (ModpackInstallation modpack : detectedModpacks) {
+                logger.debug("Checking modpack: {} (launcher: {}) vs selected launcher: {}", 
+                           modpack.getName(), modpack.getLauncherType(), selectedLauncher.getType());
+                if (modpack.getLauncherType() == selectedLauncher.getType()) {
+                    modpackComboModel.addElement(modpack);
+                    matchedCount++;
+                    logger.debug("Added modpack: {}", modpack.getDisplayName());
+                }
+            }
+            
+            logger.info("Matched {} modpacks for {}", matchedCount, selectedLauncher.getType());
+            
+            // Force UI update
+            modpackComboBox.revalidate();
+            modpackComboBox.repaint();
+            
+            if (modpackComboModel.getSize() > 0) {
+                modpackComboBox.setSelectedIndex(0);
+                loadWorldsForSelectedModpack();
+            } else {
+                // Clear worlds if no modpacks available
+                localWorldsModel.removeAllElements();
+                logger.warn("No modpacks found for launcher {}", selectedLauncher.getType());
+            }
+            
+            logger.info("Loaded {} modpacks for {}", modpackComboModel.getSize(), selectedLauncher.getType());
+            
+            // Debug: Print all modpacks in the combo box
+            for (int i = 0; i < modpackComboModel.getSize(); i++) {
+                ModpackInstallation modpack = (ModpackInstallation) modpackComboModel.getElementAt(i);
+                logger.debug("Modpack in combo[{}]: {}", i, modpack.getDisplayName());
+            }
+        });
+    }
+
+    private void loadWorldsForSelectedModpack() {
+        ModpackInstallation selectedModpack = (ModpackInstallation) modpackComboBox.getSelectedItem();
+        if (selectedModpack == null) {
+            localWorldsModel.removeAllElements();
+            return;
+        }
+        
+        SwingUtilities.invokeLater(() -> {
+            logger.info("Loading worlds for {}", selectedModpack.getName());
+            List<MinecraftWorld> worlds = worldScanner.scanWorlds(selectedModpack);
             
             localWorldsModel.removeAllElements();
             for (MinecraftWorld world : worlds) {
                 localWorldsModel.addElement(world);
             }
             
-            logger.info("Loaded {} worlds", worlds.size());
+            // Force UI update
+            localWorldsList.revalidate();
+            localWorldsList.repaint();
+            
+            logger.info("Loaded {} worlds for {}", worlds.size(), selectedModpack.getName());
         });
     }
 
@@ -412,17 +456,6 @@ public class MainWindow extends JFrame {
         }
     }
 
-    private void updateCloudSaveInfoPanel() {
-        List<CloudSaveMetadata> selectedCloudSaves = cloudSavesList.getSelectedValuesList();
-        
-        if (selectedCloudSaves.isEmpty()) {
-            cloudWorldInfoPanel.setCloudSave(null);
-        } else if (selectedCloudSaves.size() == 1) {
-            cloudWorldInfoPanel.setCloudSave(selectedCloudSaves.get(0));
-        } else {
-            cloudWorldInfoPanel.setMultipleCloudSaves(selectedCloudSaves.size());
-        }
-    }
 
     private void downloadSelectedCloudSaves() {
         List<CloudSaveMetadata> selectedCloudSaves = cloudSavesList.getSelectedValuesList();
@@ -439,16 +472,16 @@ public class MainWindow extends JFrame {
             return;
         }
         
-        // Show launcher selection dialog
-        LauncherInstallation targetLauncher = selectTargetLauncher();
-        if (targetLauncher == null) {
+        // Show modpack installation selection dialog
+        ModpackInstallation targetModpack = selectTargetModpack();
+        if (targetModpack == null) {
             return; // User cancelled
         }
         
         // Show confirmation dialog
         String confirmMessage = selectedCloudSaves.size() == 1 
-            ? String.format("Download world '%s' to %s?", selectedCloudSaves.get(0).getWorldName(), targetLauncher.getType().getDisplayName())
-            : String.format("Download %d selected worlds to %s?", selectedCloudSaves.size(), targetLauncher.getType().getDisplayName());
+            ? String.format("Download world '%s' to %s?", selectedCloudSaves.get(0).getWorldName(), targetModpack.getDisplayName())
+            : String.format("Download %d selected worlds to %s?", selectedCloudSaves.size(), targetModpack.getDisplayName());
             
         int result = JOptionPane.showConfirmDialog(this, confirmMessage, "Confirm Download", 
             JOptionPane.YES_NO_OPTION, JOptionPane.QUESTION_MESSAGE);
@@ -500,8 +533,8 @@ public class MainWindow extends JFrame {
                     };
                     
                     // Generate unique world name to avoid conflicts
-                    String targetWorldName = generateUniqueWorldName(cloudSave.getWorldName(), targetLauncher.getSavesDirectory());
-                    java.nio.file.Path targetPath = targetLauncher.getSavesDirectory().resolve(targetWorldName);
+                    String targetWorldName = generateUniqueWorldName(cloudSave.getWorldName(), targetModpack.getSavesDirectory());
+                    java.nio.file.Path targetPath = targetModpack.getSavesDirectory().resolve(targetWorldName);
                     
                     boolean success = cloudSaveManager.downloadWorld(cloudSave, targetPath, worldProgress);
                     if (success) {
@@ -526,13 +559,13 @@ public class MainWindow extends JFrame {
                         messageType = JOptionPane.INFORMATION_MESSAGE;
                         
                         // Refresh local worlds list to show downloaded worlds
-                        loadWorldsForSelectedLauncher();
+                        loadWorldsForSelectedModpack();
                     } else if (finalSuccessCount > 0) {
                         resultMessage = String.format("Downloaded %d out of %d worlds successfully.", finalSuccessCount, totalCount);
                         messageType = JOptionPane.WARNING_MESSAGE;
                         
                         // Refresh local worlds list to show downloaded worlds
-                        loadWorldsForSelectedLauncher();
+                        loadWorldsForSelectedModpack();
                     } else {
                         resultMessage = "Failed to download any worlds. Check the logs for details.";
                         messageType = JOptionPane.ERROR_MESSAGE;
@@ -660,6 +693,29 @@ public class MainWindow extends JFrame {
             null,
             launchers,
             launchers[0]
+        );
+        
+        return selected;
+    }
+
+    private ModpackInstallation selectTargetModpack() {
+        if (detectedModpacks.isEmpty()) {
+            JOptionPane.showMessageDialog(this, 
+                "No modpack installations detected. Please refresh the launcher list first.", 
+                "No Modpack Installations Available", 
+                JOptionPane.ERROR_MESSAGE);
+            return null;
+        }
+        
+        ModpackInstallation[] modpacks = detectedModpacks.toArray(new ModpackInstallation[0]);
+        ModpackInstallation selected = (ModpackInstallation) JOptionPane.showInputDialog(
+            this,
+            "Select the modpack/instance where you want to download the world(s):",
+            "Choose Target Installation",
+            JOptionPane.QUESTION_MESSAGE,
+            null,
+            modpacks,
+            modpacks[0]
         );
         
         return selected;
@@ -870,7 +926,7 @@ public class MainWindow extends JFrame {
                     JOptionPane.showMessageDialog(MainWindow.this, message, "Duplication Complete", messageType);
                     
                     // Refresh the world list to show new duplicates
-                    loadWorldsForSelectedLauncher();
+                    loadWorldsForSelectedModpack();
                 });
                 
                 return null;
@@ -950,7 +1006,7 @@ public class MainWindow extends JFrame {
                         JOptionPane.showMessageDialog(MainWindow.this, resultMessage, "Removal Complete", messageType);
                         
                         // Refresh the world list to remove deleted worlds
-                        loadWorldsForSelectedLauncher();
+                        loadWorldsForSelectedModpack();
                     });
                     
                     return null;
@@ -1147,13 +1203,75 @@ public class MainWindow extends JFrame {
             
             if (value instanceof CloudSaveMetadata) {
                 CloudSaveMetadata cloudSave = (CloudSaveMetadata) value;
-                setText(String.format("<html><b>%s</b><br><small>%s - Uploaded: %s</small></html>",
-                    cloudSave.getWorldName(),
-                    cloudSave.getFormattedSize(),
-                    cloudSave.getUploadDate().toLocalDate().toString()));
+                
+                // Build the text with modpack information
+                StringBuilder textBuilder = new StringBuilder();
+                textBuilder.append("<html><b>").append(cloudSave.getWorldName()).append("</b>");
+                
+                if (cloudSave.getLauncherType() != null) {
+                    textBuilder.append("<br><small>").append(cloudSave.getLauncherType().getDisplayName());
+                    if (cloudSave.getModpackName() != null) {
+                        textBuilder.append(" - ").append(cloudSave.getModpackName());
+                        if (cloudSave.getModpackVersion() != null) {
+                            textBuilder.append(" ").append(cloudSave.getModpackVersion());
+                        }
+                    }
+                    if (cloudSave.getMinecraftVersion() != null) {
+                        textBuilder.append(" (MC: ").append(cloudSave.getMinecraftVersion()).append(")");
+                    }
+                    textBuilder.append("</small>");
+                }
+                
+                textBuilder.append("<br><small>").append(cloudSave.getFormattedSize())
+                          .append(" - Uploaded: ").append(cloudSave.getUploadDate().toLocalDate().toString())
+                          .append("</small></html>");
+                
+                setText(textBuilder.toString());
+                
+                // Set the icon from base64 data
+                if (cloudSave.getIconBase64() != null && !cloudSave.getIconBase64().isEmpty()) {
+                    try {
+                        byte[] imageData = java.util.Base64.getDecoder().decode(cloudSave.getIconBase64());
+                        ImageIcon icon = new ImageIcon(imageData);
+                        // Scale icon to appropriate size
+                        Image scaledImage = icon.getImage().getScaledInstance(48, 48, Image.SCALE_SMOOTH);
+                        setIcon(new ImageIcon(scaledImage));
+                    } catch (Exception e) {
+                        // If decoding fails, use default icon
+                        setIcon(createDefaultWorldIcon());
+                    }
+                } else {
+                    // Use default icon if no custom icon available
+                    setIcon(createDefaultWorldIcon());
+                }
             }
             
             return this;
+        }
+        
+        private ImageIcon createDefaultWorldIcon() {
+            // Create a simple default world icon
+            BufferedImage image = new BufferedImage(48, 48, BufferedImage.TYPE_INT_RGB);
+            Graphics2D g2d = image.createGraphics();
+            g2d.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+            
+            // Blue gradient background
+            GradientPaint gradient = new GradientPaint(0, 0, new Color(135, 206, 250), 
+                                                     0, 48, new Color(70, 130, 180));
+            g2d.setPaint(gradient);
+            g2d.fillRect(0, 0, 48, 48);
+            
+            // White "world" icon in center
+            g2d.setColor(Color.WHITE);
+            g2d.setFont(new Font("SansSerif", Font.BOLD, 20));
+            FontMetrics fm = g2d.getFontMetrics();
+            String text = "W";
+            int x = (48 - fm.stringWidth(text)) / 2;
+            int y = (48 + fm.getAscent() - fm.getDescent()) / 2;
+            g2d.drawString(text, x, y);
+            
+            g2d.dispose();
+            return new ImageIcon(image);
         }
     }
 
