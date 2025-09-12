@@ -51,6 +51,28 @@ public class LauncherDetector {
             installations.add(technic);
         }
         
+        // Try to find additional installations by scanning common directories
+        List<LauncherInstallation> additionalInstallations = scanForAdditionalLaunchers();
+        
+        // Deduplicate installations - avoid adding the same launcher type multiple times
+        for (LauncherInstallation additional : additionalInstallations) {
+            boolean isDuplicate = false;
+            for (LauncherInstallation existing : installations) {
+                if (existing.getType() == additional.getType() && 
+                    existing.getInstallationPath().equals(additional.getInstallationPath())) {
+                    isDuplicate = true;
+                    logger.debug("Skipping duplicate {} installation at {}", 
+                               additional.getType(), additional.getInstallationPath());
+                    break;
+                }
+            }
+            if (!isDuplicate) {
+                installations.add(additional);
+                logger.info("Added additional {} installation: {}", 
+                          additional.getType(), additional.getInstallationPath());
+            }
+        }
+        
         logger.info("Detected {} launcher installations", installations.size());
         return installations;
     }
@@ -128,36 +150,48 @@ public class LauncherDetector {
     }
 
     /**
-     * Detects CurseForge installation
+     * Detects CurseForge installation with multiple search paths
      */
     private LauncherInstallation detectCurseForge() {
         try {
             String os = System.getProperty("os.name").toLowerCase();
-            Path curseforgeDir;
+            List<Path> searchPaths = new ArrayList<>();
             
             if (os.contains("win")) {
-                curseforgeDir = Paths.get(System.getProperty("user.home"), "Documents", "Curse", "Minecraft");
-                if (!Files.exists(curseforgeDir)) {
-                    curseforgeDir = Paths.get(System.getProperty("user.home"), "curseforge", "minecraft");
-                }
+                // Windows: Try multiple common locations
+                searchPaths.add(Paths.get(System.getProperty("user.home"), "Documents", "Curse", "Minecraft"));
+                searchPaths.add(Paths.get(System.getProperty("user.home"), "curseforge", "minecraft"));
+                searchPaths.add(Paths.get("C:", "curseforge", "minecraft"));
+                searchPaths.add(Paths.get("C:", "Users", System.getProperty("user.name"), "curseforge", "minecraft"));
+                searchPaths.add(Paths.get(System.getProperty("user.home"), "AppData", "Roaming", "Curse", "Minecraft"));
+                searchPaths.add(Paths.get(System.getProperty("user.home"), "AppData", "Local", "Curse", "Minecraft"));
             } else if (os.contains("mac")) {
-                // Try Documents/curseforge/minecraft first (newer CurseForge installations)
-                curseforgeDir = Paths.get(System.getProperty("user.home"), "Documents", "curseforge", "minecraft");
-                if (!Files.exists(curseforgeDir)) {
-                    // Fallback to Library/Application Support (older installations)
-                    curseforgeDir = Paths.get(System.getProperty("user.home"), "Library", "Application Support", "curseforge", "minecraft");
-                }
+                // macOS: Try multiple locations
+                searchPaths.add(Paths.get(System.getProperty("user.home"), "Documents", "curseforge", "minecraft"));
+                searchPaths.add(Paths.get(System.getProperty("user.home"), "Library", "Application Support", "curseforge", "minecraft"));
+                searchPaths.add(Paths.get(System.getProperty("user.home"), "curseforge", "minecraft"));
             } else {
-                // Linux
-                curseforgeDir = Paths.get(System.getProperty("user.home"), ".local", "share", "curseforge", "minecraft");
+                // Linux: Try multiple locations
+                searchPaths.add(Paths.get(System.getProperty("user.home"), ".local", "share", "curseforge", "minecraft"));
+                searchPaths.add(Paths.get(System.getProperty("user.home"), "curseforge", "minecraft"));
+                searchPaths.add(Paths.get(System.getProperty("user.home"), ".curseforge", "minecraft"));
             }
             
-            if (!Files.exists(curseforgeDir)) {
-                logger.debug("CurseForge directory not found: {}", curseforgeDir);
+            // Search for CurseForge directory
+            Path curseforgeDir = null;
+            for (Path searchPath : searchPaths) {
+                logger.debug("Checking CurseForge path: {}", searchPath);
+                if (Files.exists(searchPath) && Files.isDirectory(searchPath)) {
+                    curseforgeDir = searchPath;
+                    logger.info("Found CurseForge directory: {}", curseforgeDir);
+                    break;
+                }
+            }
+            
+            if (curseforgeDir == null) {
+                logger.debug("CurseForge directory not found in any of the searched paths");
                 return null;
             }
-            
-            logger.info("Found CurseForge directory: {}", curseforgeDir);
             
             Path instancesDir = curseforgeDir.resolve("Instances");
             Path savesDir = curseforgeDir.resolve("saves"); // Default saves location
@@ -174,24 +208,45 @@ public class LauncherDetector {
     }
 
     /**
-     * Detects Prism Launcher installation
+     * Detects Prism Launcher installation with multiple search paths
      */
     private LauncherInstallation detectPrismLauncher() {
         try {
             String os = System.getProperty("os.name").toLowerCase();
-            Path prismDir;
+            List<Path> searchPaths = new ArrayList<>();
             
             if (os.contains("win")) {
-                prismDir = Paths.get(System.getProperty("user.home"), "AppData", "Roaming", "PrismLauncher");
+                // Windows: Try multiple common locations
+                searchPaths.add(Paths.get(System.getProperty("user.home"), "AppData", "Roaming", "PrismLauncher"));
+                searchPaths.add(Paths.get(System.getProperty("user.home"), "AppData", "Local", "PrismLauncher"));
+                searchPaths.add(Paths.get(System.getProperty("user.home"), "Documents", "PrismLauncher"));
+                searchPaths.add(Paths.get("C:", "PrismLauncher"));
+                searchPaths.add(Paths.get("C:", "Users", System.getProperty("user.name"), "PrismLauncher"));
             } else if (os.contains("mac")) {
-                prismDir = Paths.get(System.getProperty("user.home"), "Library", "Application Support", "PrismLauncher");
+                // macOS: Try multiple locations
+                searchPaths.add(Paths.get(System.getProperty("user.home"), "Library", "Application Support", "PrismLauncher"));
+                searchPaths.add(Paths.get(System.getProperty("user.home"), "Documents", "PrismLauncher"));
+                searchPaths.add(Paths.get(System.getProperty("user.home"), "PrismLauncher"));
             } else {
-                // Linux
-                prismDir = Paths.get(System.getProperty("user.home"), ".local", "share", "PrismLauncher");
+                // Linux: Try multiple locations
+                searchPaths.add(Paths.get(System.getProperty("user.home"), ".local", "share", "PrismLauncher"));
+                searchPaths.add(Paths.get(System.getProperty("user.home"), ".PrismLauncher"));
+                searchPaths.add(Paths.get(System.getProperty("user.home"), "PrismLauncher"));
             }
             
-            if (!Files.exists(prismDir)) {
-                logger.debug("Prism Launcher directory not found: {}", prismDir);
+            // Search for Prism Launcher directory
+            Path prismDir = null;
+            for (Path searchPath : searchPaths) {
+                logger.debug("Checking Prism Launcher path: {}", searchPath);
+                if (Files.exists(searchPath) && Files.isDirectory(searchPath)) {
+                    prismDir = searchPath;
+                    logger.info("Found Prism Launcher directory: {}", prismDir);
+                    break;
+                }
+            }
+            
+            if (prismDir == null) {
+                logger.debug("Prism Launcher directory not found in any of the searched paths");
                 return null;
             }
             
@@ -338,37 +393,50 @@ public class LauncherDetector {
     }
 
     /**
-     * Detects CurseForge modpack instances
+     * Detects CurseForge modpack instances with multiple search paths
      */
     private List<ModpackInstallation> detectCurseForgeInstances() {
         List<ModpackInstallation> installations = new ArrayList<>();
         
         try {
             String os = System.getProperty("os.name").toLowerCase();
-            Path curseforgeDir;
+            List<Path> searchPaths = new ArrayList<>();
             
             if (os.contains("win")) {
-                curseforgeDir = Paths.get(System.getProperty("user.home"), "Documents", "Curse", "Minecraft");
-                if (!Files.exists(curseforgeDir)) {
-                    curseforgeDir = Paths.get(System.getProperty("user.home"), "curseforge", "minecraft");
-                }
+                // Windows: Try multiple common locations
+                searchPaths.add(Paths.get(System.getProperty("user.home"), "Documents", "Curse", "Minecraft"));
+                searchPaths.add(Paths.get(System.getProperty("user.home"), "curseforge", "minecraft"));
+                searchPaths.add(Paths.get("C:", "curseforge", "minecraft"));
+                searchPaths.add(Paths.get("C:", "Users", System.getProperty("user.name"), "curseforge", "minecraft"));
+                searchPaths.add(Paths.get(System.getProperty("user.home"), "AppData", "Roaming", "Curse", "Minecraft"));
+                searchPaths.add(Paths.get(System.getProperty("user.home"), "AppData", "Local", "Curse", "Minecraft"));
             } else if (os.contains("mac")) {
-                // Try Documents/curseforge/minecraft first (newer CurseForge installations)
-                curseforgeDir = Paths.get(System.getProperty("user.home"), "Documents", "curseforge", "minecraft");
-                if (!Files.exists(curseforgeDir)) {
-                    // Fallback to Library/Application Support (older installations)
-                    curseforgeDir = Paths.get(System.getProperty("user.home"), "Library", "Application Support", "curseforge", "minecraft");
-                }
+                // macOS: Try multiple locations
+                searchPaths.add(Paths.get(System.getProperty("user.home"), "Documents", "curseforge", "minecraft"));
+                searchPaths.add(Paths.get(System.getProperty("user.home"), "Library", "Application Support", "curseforge", "minecraft"));
+                searchPaths.add(Paths.get(System.getProperty("user.home"), "curseforge", "minecraft"));
             } else {
-                curseforgeDir = Paths.get(System.getProperty("user.home"), ".local", "share", "curseforge", "minecraft");
+                // Linux: Try multiple locations
+                searchPaths.add(Paths.get(System.getProperty("user.home"), ".local", "share", "curseforge", "minecraft"));
+                searchPaths.add(Paths.get(System.getProperty("user.home"), "curseforge", "minecraft"));
+                searchPaths.add(Paths.get(System.getProperty("user.home"), ".curseforge", "minecraft"));
             }
             
-            if (!Files.exists(curseforgeDir)) {
-                logger.debug("CurseForge directory not found for instances: {}", curseforgeDir);
+            // Search for CurseForge directory
+            Path curseforgeDir = null;
+            for (Path searchPath : searchPaths) {
+                logger.debug("Checking CurseForge instances path: {}", searchPath);
+                if (Files.exists(searchPath) && Files.isDirectory(searchPath)) {
+                    curseforgeDir = searchPath;
+                    logger.info("Found CurseForge directory for instances: {}", curseforgeDir);
+                    break;
+                }
+            }
+            
+            if (curseforgeDir == null) {
+                logger.debug("CurseForge directory not found for instances in any of the searched paths");
                 return installations;
             }
-            
-            logger.info("Found CurseForge directory for instances: {}", curseforgeDir);
             
             Path instancesDir = curseforgeDir.resolve("Instances");
             if (!Files.exists(instancesDir) || !Files.isDirectory(instancesDir)) {
@@ -449,24 +517,47 @@ public class LauncherDetector {
     }
 
     /**
-     * Detects Prism Launcher instances
+     * Detects Prism Launcher instances with multiple search paths
      */
     private List<ModpackInstallation> detectPrismInstances() {
         List<ModpackInstallation> installations = new ArrayList<>();
         
         try {
             String os = System.getProperty("os.name").toLowerCase();
-            Path prismDir;
+            List<Path> searchPaths = new ArrayList<>();
             
             if (os.contains("win")) {
-                prismDir = Paths.get(System.getProperty("user.home"), "AppData", "Roaming", "PrismLauncher");
+                // Windows: Try multiple common locations
+                searchPaths.add(Paths.get(System.getProperty("user.home"), "AppData", "Roaming", "PrismLauncher"));
+                searchPaths.add(Paths.get(System.getProperty("user.home"), "AppData", "Local", "PrismLauncher"));
+                searchPaths.add(Paths.get(System.getProperty("user.home"), "Documents", "PrismLauncher"));
+                searchPaths.add(Paths.get("C:", "PrismLauncher"));
+                searchPaths.add(Paths.get("C:", "Users", System.getProperty("user.name"), "PrismLauncher"));
             } else if (os.contains("mac")) {
-                prismDir = Paths.get(System.getProperty("user.home"), "Library", "Application Support", "PrismLauncher");
+                // macOS: Try multiple locations
+                searchPaths.add(Paths.get(System.getProperty("user.home"), "Library", "Application Support", "PrismLauncher"));
+                searchPaths.add(Paths.get(System.getProperty("user.home"), "Documents", "PrismLauncher"));
+                searchPaths.add(Paths.get(System.getProperty("user.home"), "PrismLauncher"));
             } else {
-                prismDir = Paths.get(System.getProperty("user.home"), ".local", "share", "PrismLauncher");
+                // Linux: Try multiple locations
+                searchPaths.add(Paths.get(System.getProperty("user.home"), ".local", "share", "PrismLauncher"));
+                searchPaths.add(Paths.get(System.getProperty("user.home"), ".PrismLauncher"));
+                searchPaths.add(Paths.get(System.getProperty("user.home"), "PrismLauncher"));
             }
             
-            if (!Files.exists(prismDir)) {
+            // Search for Prism Launcher directory
+            Path prismDir = null;
+            for (Path searchPath : searchPaths) {
+                logger.debug("Checking Prism instances path: {}", searchPath);
+                if (Files.exists(searchPath) && Files.isDirectory(searchPath)) {
+                    prismDir = searchPath;
+                    logger.info("Found Prism Launcher directory for instances: {}", prismDir);
+                    break;
+                }
+            }
+            
+            if (prismDir == null) {
+                logger.debug("Prism Launcher directory not found for instances in any of the searched paths");
                 return installations;
             }
             
@@ -665,5 +756,107 @@ public class LauncherDetector {
         }
         
         return installations;
+    }
+
+    /**
+     * Scans common directories for additional launcher installations
+     * This is a fallback method to catch installations in non-standard locations
+     */
+    private List<LauncherInstallation> scanForAdditionalLaunchers() {
+        List<LauncherInstallation> additionalInstallations = new ArrayList<>();
+        
+        try {
+            String os = System.getProperty("os.name").toLowerCase();
+            List<Path> scanPaths = new ArrayList<>();
+            
+            if (os.contains("win")) {
+                // Windows: Scan common installation directories
+                scanPaths.add(Paths.get("C:", "Program Files"));
+                scanPaths.add(Paths.get("C:", "Program Files (x86)"));
+                scanPaths.add(Paths.get("C:", "Users", System.getProperty("user.name")));
+                scanPaths.add(Paths.get(System.getProperty("user.home")));
+            } else if (os.contains("mac")) {
+                // macOS: Scan common locations
+                scanPaths.add(Paths.get(System.getProperty("user.home"), "Applications"));
+                scanPaths.add(Paths.get(System.getProperty("user.home"), "Documents"));
+                scanPaths.add(Paths.get(System.getProperty("user.home")));
+            } else {
+                // Linux: Scan common locations
+                scanPaths.add(Paths.get(System.getProperty("user.home")));
+                scanPaths.add(Paths.get("/opt"));
+                scanPaths.add(Paths.get("/usr", "local"));
+            }
+            
+            for (Path scanPath : scanPaths) {
+                if (Files.exists(scanPath) && Files.isDirectory(scanPath)) {
+                    try (Stream<Path> dirStream = Files.list(scanPath)) {
+                        dirStream.filter(Files::isDirectory)
+                                .forEach(dir -> {
+                                    String dirName = dir.getFileName().toString().toLowerCase();
+                                    
+                                    // Look for CurseForge installations
+                                    if (dirName.contains("curseforge") || dirName.contains("curse")) {
+                                        Path minecraftDir = dir.resolve("minecraft");
+                                        if (Files.exists(minecraftDir) && Files.isDirectory(minecraftDir)) {
+                                            Path instancesDir = minecraftDir.resolve("Instances");
+                                            if (Files.exists(instancesDir) && Files.isDirectory(instancesDir)) {
+                                                LauncherInstallation installation = new LauncherInstallation(
+                                                    LauncherType.CURSEFORGE, 
+                                                    minecraftDir, 
+                                                    minecraftDir.resolve("saves"), 
+                                                    "CurseForge (Found)", 
+                                                    true
+                                                );
+                                                additionalInstallations.add(installation);
+                                                logger.info("Found additional CurseForge installation: {}", minecraftDir);
+                                            }
+                                        }
+                                    }
+                                    
+                                    // Look for Prism Launcher installations
+                                    if (dirName.contains("prism")) {
+                                        Path instancesDir = dir.resolve("instances");
+                                        if (Files.exists(instancesDir) && Files.isDirectory(instancesDir)) {
+                                            LauncherInstallation installation = new LauncherInstallation(
+                                                LauncherType.PRISM, 
+                                                dir, 
+                                                dir.resolve("saves"), 
+                                                "Prism (Found)", 
+                                                true
+                                            );
+                                            additionalInstallations.add(installation);
+                                            logger.info("Found additional Prism installation: {}", dir);
+                                        }
+                                    }
+                                    
+                                    // Look for Technic Launcher installations
+                                    if (dirName.contains("technic")) {
+                                        Path modpacksDir = dir.resolve("modpacks");
+                                        Path installedPacksFile = dir.resolve("installedPacks");
+                                        if (Files.exists(modpacksDir) && Files.exists(installedPacksFile)) {
+                                            LauncherInstallation installation = new LauncherInstallation(
+                                                LauncherType.TECHNIC, 
+                                                dir, 
+                                                modpacksDir, 
+                                                "Technic (Found)", 
+                                                true
+                                            );
+                                            additionalInstallations.add(installation);
+                                            logger.info("Found additional Technic installation: {}", dir);
+                                        }
+                                    }
+                                });
+                    } catch (IOException e) {
+                        logger.debug("Error scanning directory {}: {}", scanPath, e.getMessage());
+                    }
+                }
+            }
+            
+        } catch (Exception e) {
+            logger.error("Error scanning for additional launchers", e);
+        }
+        
+        logger.info("Found {} additional launcher installations", additionalInstallations.size());
+        return additionalInstallations;
     }
 }

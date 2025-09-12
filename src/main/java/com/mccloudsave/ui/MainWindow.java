@@ -5,6 +5,7 @@ import com.mccloudsave.cloud.CloudSaveManager;
 import com.mccloudsave.cloud.CloudSaveMetadata;
 import com.mccloudsave.launcher.LauncherDetector;
 import com.mccloudsave.launcher.LauncherInstallation;
+import com.mccloudsave.launcher.LauncherType;
 import com.mccloudsave.launcher.ModpackInstallation;
 import com.mccloudsave.world.MinecraftWorld;
 import com.mccloudsave.world.WorldOperations;
@@ -21,6 +22,8 @@ import java.awt.event.ActionEvent;
 import java.awt.event.ActionListener;
 import java.awt.image.BufferedImage;
 import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
@@ -147,15 +150,21 @@ public class MainWindow extends JFrame {
         controlsPanel.revalidate();
         controlsPanel.repaint();
         
-        // Right side - refresh button
+        // Right side - buttons
+        JPanel buttonPanel = new JPanel(new FlowLayout());
+        
         JButton refreshButton = new JButton("Refresh");
         refreshButton.addActionListener(e -> {
-            logger.info("Refresh button clicked!");
             refreshLaunchers();
         });
+        buttonPanel.add(refreshButton);
+        
+        JButton addLauncherButton = new JButton("Add Custom Launcher/Path");
+        addLauncherButton.addActionListener(e -> showAddLauncherDialog());
+        buttonPanel.add(addLauncherButton);
         
         topPanel.add(controlsPanel, BorderLayout.CENTER);
-        topPanel.add(refreshButton, BorderLayout.EAST);
+        topPanel.add(buttonPanel, BorderLayout.EAST);
         
         panel.add(topPanel, BorderLayout.NORTH);
         
@@ -364,6 +373,196 @@ public class MainWindow extends JFrame {
                            ((LauncherInstallation) launcherComboBox.getSelectedItem()).getType());
                 loadModpacksForSelectedLauncher();
             }
+        });
+    }
+
+    private void showAddLauncherDialog() {
+        JDialog dialog = new JDialog(this, "Add Manual Launcher", true);
+        dialog.setSize(500, 300);
+        dialog.setLocationRelativeTo(this);
+        dialog.setLayout(new BorderLayout());
+        
+        JPanel mainPanel = new JPanel(new GridBagLayout());
+        GridBagConstraints gbc = new GridBagConstraints();
+        gbc.insets = new Insets(10, 10, 10, 10);
+        gbc.anchor = GridBagConstraints.WEST;
+        
+        // Launcher type selection
+        gbc.gridx = 0; gbc.gridy = 0;
+        mainPanel.add(new JLabel("Launcher Type:"), gbc);
+        
+        JComboBox<LauncherType> typeCombo = new JComboBox<>(LauncherType.values());
+        gbc.gridx = 1; gbc.gridy = 0;
+        gbc.fill = GridBagConstraints.HORIZONTAL;
+        gbc.weightx = 1.0;
+        mainPanel.add(typeCombo, gbc);
+        
+        // Directory selection
+        gbc.gridx = 0; gbc.gridy = 1;
+        gbc.fill = GridBagConstraints.NONE;
+        gbc.weightx = 0;
+        mainPanel.add(new JLabel("Installation Directory:"), gbc);
+        
+        JTextField directoryField = new JTextField(30);
+        directoryField.setEditable(false);
+        gbc.gridx = 1; gbc.gridy = 1;
+        gbc.fill = GridBagConstraints.HORIZONTAL;
+        gbc.weightx = 1.0;
+        mainPanel.add(directoryField, gbc);
+        
+        JButton browseButton = new JButton("Browse...");
+        browseButton.addActionListener(e -> {
+            JFileChooser chooser = new JFileChooser();
+            chooser.setFileSelectionMode(JFileChooser.DIRECTORIES_ONLY);
+            chooser.setDialogTitle("Select Launcher Installation Directory");
+            
+            if (chooser.showOpenDialog(dialog) == JFileChooser.APPROVE_OPTION) {
+                directoryField.setText(chooser.getSelectedFile().getAbsolutePath());
+            }
+        });
+        gbc.gridx = 2; gbc.gridy = 1;
+        gbc.fill = GridBagConstraints.NONE;
+        gbc.weightx = 0;
+        mainPanel.add(browseButton, gbc);
+        
+        // Description
+        gbc.gridx = 0; gbc.gridy = 2;
+        gbc.gridwidth = 3;
+        gbc.fill = GridBagConstraints.BOTH;
+        gbc.weightx = 1.0;
+        gbc.weighty = 1.0;
+        JTextArea descriptionArea = new JTextArea(5, 30);
+        descriptionArea.setEditable(false);
+        descriptionArea.setOpaque(false);
+        descriptionArea.setWrapStyleWord(true);
+        descriptionArea.setLineWrap(true);
+        descriptionArea.setText("Select a launcher type and browse to its installation directory. " +
+                               "The directory should contain the launcher's data files (e.g., 'Instances' folder for CurseForge, 'instances' folder for Prism Launcher).");
+        mainPanel.add(descriptionArea, gbc);
+        
+        dialog.add(mainPanel, BorderLayout.CENTER);
+        
+        // Buttons
+        JPanel buttonPanel = new JPanel(new FlowLayout());
+        JButton addButton = new JButton("Add Launcher");
+        JButton cancelButton = new JButton("Cancel");
+        
+        addButton.addActionListener(e -> {
+            LauncherType selectedType = (LauncherType) typeCombo.getSelectedItem();
+            String directoryPath = directoryField.getText().trim();
+            
+            if (directoryPath.isEmpty()) {
+                JOptionPane.showMessageDialog(dialog, "Please select a directory.", "Error", JOptionPane.ERROR_MESSAGE);
+                return;
+            }
+            
+            try {
+                Path directory = Paths.get(directoryPath);
+                if (!Files.exists(directory) || !Files.isDirectory(directory)) {
+                    JOptionPane.showMessageDialog(dialog, "Selected path is not a valid directory.", "Error", JOptionPane.ERROR_MESSAGE);
+                    return;
+                }
+                
+                // Validate directory structure based on launcher type
+                if (!validateLauncherDirectory(selectedType, directory)) {
+                    JOptionPane.showMessageDialog(dialog, 
+                        "Selected directory doesn't appear to contain a valid " + selectedType + " installation.\n" +
+                        "Please ensure the directory contains the expected subdirectories.", 
+                        "Warning", JOptionPane.WARNING_MESSAGE);
+                }
+                
+                // Create manual launcher installation
+                LauncherInstallation manualInstallation = createManualLauncherInstallation(selectedType, directory);
+                
+                // Add to detected launchers
+                detectedLaunchers.add(manualInstallation);
+                
+                // Refresh the launcher combo box
+                refreshLauncherComboBox();
+                
+                dialog.dispose();
+                
+                JOptionPane.showMessageDialog(this, 
+                    "Manual launcher added successfully!", "Success", JOptionPane.INFORMATION_MESSAGE);
+                
+                logger.info("Added manual launcher: {} at {}", selectedType, directory);
+                
+            } catch (Exception ex) {
+                logger.error("Error adding manual launcher", ex);
+                JOptionPane.showMessageDialog(dialog, 
+                    "Error adding launcher: " + ex.getMessage(), "Error", JOptionPane.ERROR_MESSAGE);
+            }
+        });
+        
+        cancelButton.addActionListener(e -> dialog.dispose());
+        
+        buttonPanel.add(addButton);
+        buttonPanel.add(cancelButton);
+        dialog.add(buttonPanel, BorderLayout.SOUTH);
+        
+        dialog.setVisible(true);
+    }
+
+    private boolean validateLauncherDirectory(LauncherType type, Path directory) {
+        try {
+            switch (type) {
+                case CURSEFORGE:
+                    return Files.exists(directory.resolve("Instances"));
+                case PRISM:
+                    return Files.exists(directory.resolve("instances"));
+                case TECHNIC:
+                    return Files.exists(directory.resolve("modpacks")) && Files.exists(directory.resolve("installedPacks"));
+                case VANILLA:
+                    return Files.exists(directory.resolve("saves"));
+                default:
+                    return true; // Allow unknown types
+            }
+        } catch (Exception e) {
+            logger.debug("Error validating launcher directory", e);
+            return false;
+        }
+    }
+
+    private LauncherInstallation createManualLauncherInstallation(LauncherType type, Path directory) {
+        Path savesDir = directory.resolve("saves"); // Default saves location
+        
+        // Try to determine a better saves directory based on launcher type
+        switch (type) {
+            case CURSEFORGE:
+                // CurseForge saves are per-instance, so we'll use the main directory
+                savesDir = directory.resolve("saves");
+                break;
+            case PRISM:
+                // Prism saves are per-instance, so we'll use the main directory
+                savesDir = directory.resolve("saves");
+                break;
+            case TECHNIC:
+                // Technic saves are in modpacks directory
+                savesDir = directory.resolve("modpacks");
+                break;
+            case VANILLA:
+                // Vanilla saves are in saves directory
+                savesDir = directory.resolve("saves");
+                break;
+        }
+        
+        return new LauncherInstallation(type, directory, savesDir, "Manual (" + type + ")", true);
+    }
+
+    private void refreshLauncherComboBox() {
+        SwingUtilities.invokeLater(() -> {
+            launcherComboModel.removeAllElements();
+            for (LauncherInstallation launcher : detectedLaunchers) {
+                launcherComboModel.addElement(launcher);
+            }
+            
+            if (launcherComboModel.getSize() > 0) {
+                launcherComboBox.setSelectedIndex(0);
+                loadModpacksForSelectedLauncher();
+            }
+            
+            launcherComboBox.revalidate();
+            launcherComboBox.repaint();
         });
     }
 
