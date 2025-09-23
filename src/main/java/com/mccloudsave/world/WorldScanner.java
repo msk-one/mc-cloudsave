@@ -394,6 +394,13 @@ public class WorldScanner {
         try {
             String worldName = worldPath.getFileName().toString();
             
+            // Check for level.dat - required for valid Minecraft world
+            Path levelDat = worldPath.resolve("level.dat");
+            if (!Files.exists(levelDat)) {
+                logger.debug("No level.dat found in world directory: {}", worldPath);
+                return null;
+            }
+            
             // Get basic file timestamps
             LocalDateTime lastModified = LocalDateTime.ofInstant(
                 Instant.ofEpochMilli(Files.getLastModifiedTime(worldPath).toMillis()),
@@ -417,6 +424,10 @@ public class WorldScanner {
                 iconPath = null;
             }
             
+            // World is valid if level.dat exists 
+            // (size check removed as empty test worlds are still valid)
+            boolean isValid = Files.exists(levelDat);
+            
             return new MinecraftWorld(
                 worldName,
                 worldPath,
@@ -431,7 +442,7 @@ public class WorldScanner {
                 info.cheatsEnabled,
                 info.levelType,
                 iconPath,
-                true, // Assume valid if we can read it
+                isValid, // Properly validate based on level.dat existence
                 modpackInstallation // Source installation
             );
             

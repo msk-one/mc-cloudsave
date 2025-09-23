@@ -1,176 +1,123 @@
-# Building Minecraft Cloud Save
+# Minecraft Cloud Save - Build System
 
-This document describes how to build platform-specific installers for Minecraft Cloud Save.
-
-## Prerequisites
-
-Before building, ensure you have the following installed:
-
-### Required for All Platforms
-- **Java JDK 17+** (jpackage requires JDK 14+, but 17+ is recommended)
-- **Apache Maven 3.6+**
-
-### Platform-Specific Requirements
-
-#### Windows
-- Windows 10 or later
-- **Wix Toolset** (for .exe installer creation)
-  - Download from: https://wixtoolset.org/releases/
-  - Or install via Chocolatey: `choco install wixtoolset`
-
-#### macOS
-- macOS 10.14 or later
-- **Xcode Command Line Tools**: `xcode-select --install`
-
-#### Linux
-- Any modern Linux distribution
-- **fakeroot** package: `sudo apt install fakeroot` (Ubuntu/Debian)
+This document describes the modern, unified build and deployment system for Minecraft Cloud Save.
 
 ## Quick Start
 
-### Windows
-```powershell
-# Build Windows .exe installer
-.\build-windows.ps1
+### Prerequisites
+- **Java 8+** installed and in PATH
+- **Apache Maven 3.6+** installed and in PATH
 
-# Clean build
-.\build-windows.ps1 -Clean
+### Building the Application
 
-# Build with tests
-.\build-windows.ps1 -Clean -SkipTests:$false
+**Windows:**
+```bat
+.\build.bat
 ```
 
-### macOS/Linux
+**macOS/Linux:**
 ```bash
-# Build for current platform
 ./build.sh
-
-# Clean build
-./build.sh --clean
-
-# Build with tests
-./build.sh --clean --with-tests
-
-# Build for specific platform
-./build.sh --platform macos
-./build.sh --platform linux
 ```
 
-## Build Outputs
+Both scripts will:
+1. ✅ Verify prerequisites (Java & Maven)
+2. 🧪 Run the complete test suite (124 tests)
+3. 📦 Build the fat JAR with all dependencies
+4. 📁 Create distribution in `dist/` folder
 
-All build outputs are placed in `target/dist/`:
+## Distribution Structure
 
-### Windows
-- `Minecraft Cloud Save-1.0.0.exe` - Windows installer
+After building, the `dist/` folder contains:
+```
+dist/
+├── mc-cloudsave-1.0.0.jar    # Main application (all dependencies included)
+├── launch.bat                # Windows launcher script
+├── launch.sh                 # macOS/Linux launcher script
+└── README.txt                # User instructions
+```
 
-### macOS
-- `Minecraft Cloud Save-1.0.0.dmg` - macOS disk image installer
-- `Minecraft Cloud Save.app/` - macOS application bundle
+## Running the Application
 
-### Linux
-- `minecraft-cloud-save-1.0.0.deb` - Debian package
+**From Distribution:**
+- **Windows**: Double-click `dist/launch.bat`
+- **macOS/Linux**: Run `./dist/launch.sh` in Terminal
 
-## Manual Build Process
-
-If you prefer to build manually:
-
-1. **Build the JAR**:
-   ```bash
-   mvn clean package -DskipTests
-   ```
-
-2. **Create native installer**:
-   ```bash
-   # Windows
-   jpackage --input target --name "Minecraft Cloud Save" --main-jar mc-cloudsave-1.0.0-shaded.jar --main-class com.mccloudsave.MinecraftCloudSaveApp --type exe --dest target/dist
-
-   # macOS
-   jpackage --input target --name "Minecraft Cloud Save" --main-jar mc-cloudsave-1.0.0-shaded.jar --main-class com.mccloudsave.MinecraftCloudSaveApp --type dmg --dest target/dist
-
-   # Linux
-   jpackage --input target --name "minecraft-cloud-save" --main-jar mc-cloudsave-1.0.0-shaded.jar --main-class com.mccloudsave.MinecraftCloudSaveApp --type deb --dest target/dist
-   ```
-
-## Troubleshooting
-
-### Common Issues
-
-#### "jpackage command not found"
-- Ensure you're using JDK 14 or later
-- Verify Java is in your PATH: `java -version`
-- Verify jpackage is available: `jpackage --version`
-
-#### Windows: "WiX Toolset not found"
-- Install WiX Toolset from https://wixtoolset.org/releases/
-- Ensure WiX is in your PATH after installation
-
-#### macOS: "Developer cannot be verified"
-- The app is not signed. Users need to right-click → Open instead of double-clicking
-- For distribution, consider code signing with an Apple Developer certificate
-
-#### Linux: "Package dependencies"
-- The .deb package may require additional dependencies
-- Install with: `sudo apt install -f` to resolve dependencies
-
-### Build Environment
-
-#### Checking Java Version
+**Direct JAR:**
 ```bash
-java -version
-javac -version
-jpackage --version
+java -Xmx1G -jar dist/mc-cloudsave-1.0.0.jar
 ```
 
-#### Required Java Version
+## Release Packaging
+
+To create platform-specific release packages:
+```bat
+.\create-release.bat
 ```
-openjdk 17.0.x or later
-```
 
-## Distribution
+This creates ZIP packages in the `release/` folder:
+- `minecraft-cloud-save-v1.0.0-windows.zip`
+- `minecraft-cloud-save-v1.0.0-macos.zip`
+- `minecraft-cloud-save-v1.0.0-linux.zip`
+- `minecraft-cloud-save-v1.0.0-universal.zip`
 
-### Windows
-- Distribute the `.exe` file
-- Users can run the installer to install the application
-- The app will be installed to `Program Files` and added to the Start Menu
+## GitHub Actions CI/CD
 
-### macOS
-- Distribute the `.dmg` file
-- Users can open the DMG and drag the app to Applications folder
-- **Note**: The app is not signed, so users may need to override Gatekeeper
+The project includes automated CI/CD pipelines:
 
-### Linux
-- Distribute the `.deb` file (for Debian/Ubuntu systems)
-- Users can install with: `sudo dpkg -i minecraft-cloud-save-1.0.0.deb`
-- For other distributions, users can run the JAR directly: `java -jar mc-cloudsave-1.0.0-shaded.jar`
+- **On Push/PR**: Builds, tests, and creates artifacts
+- **On Release**: Creates platform-specific packages and attaches to GitHub release
 
-## Development Builds
+## Testing
 
-For development and testing:
-
+**Run All Tests:**
 ```bash
-# Quick JAR build (no installer)
-mvn clean package -DskipTests
-
-# Run directly
-java -jar target/mc-cloudsave-1.0.0-shaded.jar
-
-# Or use Maven exec plugin
-mvn exec:java -Dexec.mainClass="com.mccloudsave.MinecraftCloudSaveApp"
+mvn test
 ```
 
-## Cross-Platform Building
-
-You can build for other platforms using the universal build script:
-
+**Run Specific Test Class:**
 ```bash
-# On any platform, build for macOS
-./build.sh --platform macos
-
-# Build for Linux
-./build.sh --platform linux
-
-# Build for Windows (requires Windows or Wine)
-./build.sh --platform windows
+mvn test -Dtest=CloudSaveManagerTest
 ```
 
-**Note**: Some platform-specific features (like Windows shortcuts) may not work when cross-building.
+**Skip Tests During Build:**
+```bash
+mvn package -DskipTests
+```
+
+## Maven Goals
+
+- `mvn clean` - Clean build artifacts
+- `mvn compile` - Compile main sources
+- `mvn test` - Run test suite
+- `mvn package` - Create JAR with dependencies
+- `mvn clean package` - Full clean build
+
+## System Requirements
+
+### Development
+- Java 8+ JDK
+- Apache Maven 3.6+
+- Git (for version control)
+
+### Runtime (End Users)
+- Java 8+ JRE
+- Internet connection (for Google Drive sync)
+- Google Drive account
+
+## File Naming Conventions
+
+- **JAR File**: `mc-cloudsave-1.0.0.jar` (version-specific)
+- **Launchers**: `launch.bat` / `launch.sh` (platform-specific)
+- **Build Scripts**: `build.bat` / `build.sh` (simple, unified)
+- **Release Script**: `create-release.bat` (comprehensive packaging)
+
+## Architecture
+
+- **Build Tool**: Apache Maven 3.x
+- **Packaging**: Maven Shade Plugin (fat JAR)
+- **Testing**: JUnit 4.13.2, Mockito 4.11.0
+- **CI/CD**: GitHub Actions
+- **Distribution**: Cross-platform ZIP/TAR.GZ packages
+
+This unified system provides a professional, maintainable build process suitable for both development and production deployment.
