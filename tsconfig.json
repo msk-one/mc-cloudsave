@@ -1,0 +1,13 @@
+{
+  "files": [],
+  "references": [
+    { "path": "./packages/domain-core" },
+    { "path": "./packages/world-discovery" },
+    { "path": "./packages/sync-contracts" },
+    { "path": "./packages/local-snapshots" },
+    { "path": "./packages/cloud-client" },
+    { "path": "./packages/test-utils" },
+    { "path": "./apps/overwolf-app" },
+    { "path": "./services/cloud-api" }
+  ]
+}

@@ -1,0 +1,25 @@
+{
+  "name": "@mc-cloudsave/cloud-api",
+  "version": "0.2.0",
+  "private": true,
+  "type": "module",
+  "main": "dist/index.js",
+  "scripts": {
+    "start": "func start",
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -b tsconfig.json",
+    "lint": "eslint src --ext .ts",
+    "test": "vitest run --passWithNoTests",
+    "test:unit": "vitest run --passWithNoTests"
+  },
+  "dependencies": {
+    "@azure/cosmos": "^4.5.1",
+    "@azure/functions": "^4.7.2",
+    "@azure/identity": "^4.10.2",
+    "@azure/storage-blob": "^12.28.0",
+    "@mc-cloudsave/domain-core": "workspace:*",
+    "@mc-cloudsave/sync-contracts": "workspace:*",
+    "uuid": "^11.1.0",
+    "zod": "^3.25.76"
+  }
+}
